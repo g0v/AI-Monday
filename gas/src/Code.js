@@ -251,6 +251,9 @@ function api_saveEventAll(payload) {
       var before = ev.rows.findIndex(function (r) { var d = isoDate(r[ev.idx.date]); return d && d > data.date; });
       var lastData = lastDataRow_(ev), tpl;
       if (before < 0) { ev.sheet.insertRowAfter(lastData); rowNum = lastData + 1; tpl = lastData >= 2 ? lastData : null; }
+      // 不要插在陣列公式那一列的前面：公式會被擠到下一列，新的這一列就沒有代號了。
+      // 比所有場次都早的活動，改插在公式那一列後面（試算表裡的順序差一格，網站照日期排，不受影響）
+      else if (hasAnchor_(ev, before + 2)) { ev.sheet.insertRowAfter(before + 2); rowNum = before + 3; tpl = before + 2; }
       else { ev.sheet.insertRowBefore(before + 2); rowNum = before + 2; tpl = before + 3; }
       copyLook_(ev.sheet, tpl, rowNum);
       writeRow_(ev, rowNum, cells, tpl);
@@ -267,6 +270,7 @@ function api_saveEventAll(payload) {
     for (var i = 0; i < n; i++) writeRow_(tk, slots[i], rows[i], slots[i]);
     if (rows.length > slots.length) {
       var after = slots.length ? slots[slots.length - 1] : talkInsertPoint_(tk, ev, data.date);
+      if (after === 1 && hasAnchor_(tk, 2)) after = 2; // 同上：不要插在陣列公式那一列前面
       for (var j = slots.length; j < rows.length; j++) {
         tk.sheet.insertRowAfter(after);
         var tplRow = after >= 2 ? after : null;
@@ -275,7 +279,7 @@ function api_saveEventAll(payload) {
         after++;
       }
     } else {
-      slots.slice(rows.length).sort(function (a, b) { return b - a; }).forEach(function (r) { tk.sheet.deleteRow(r); });
+      slots.slice(rows.length).sort(function (a, b) { return b - a; }).forEach(function (r) { deleteRowSafe_(tk, r); });
     }
     return fresh_(start, { key: key });
   });
@@ -291,6 +295,42 @@ function talkInsertPoint_(tk, ev, date) {
     if (d && d <= date) best = j + 2;
   });
   return best;
+}
+
+// 這一列是不是放著陣列公式本身（公式的起點，例如 A2）
+function hasAnchor_(t, rowNum) {
+  if (rowNum < 2 || rowNum > t.sheet.getLastRow()) return false;
+  return t.sheet.getRange(rowNum, 1, 1, t.width).getFormulas()[0].some(function (f) { return f && ARRAY_FORMULA.test(f); });
+}
+
+// 刪一列。這一列如果放著陣列公式本身（例如「場次」表 A2 的 ARRAYFORMULA），整列刪掉會連公式一起刪，
+// 整欄代號全部消失——這種列只清空資料、留下空列，讓公式繼續往下長
+function deleteRowSafe_(t, rowNum) {
+  var range = t.sheet.getRange(rowNum, 1, 1, t.width);
+  var formulas = range.getFormulas()[0];
+  if (!formulas.some(function (f) { return f && ARRAY_FORMULA.test(f); })) { t.sheet.deleteRow(rowNum); return 'deleted'; }
+  formulas.forEach(function (f, c) { if (!f && !t.computed[c]) t.sheet.getRange(rowNum, c + 1).clearContent(); });
+  return 'cleared';
+}
+
+// 刪除一整場：場次那列＋這場所有講題列。跟存檔一樣先全部比對，有一處被別人動過就整批不刪
+function api_deleteEvent(payload) {
+  var start = Date.now();
+  return withLock_(function () {
+    var ev = events_(), tk = talks_(), ref = payload.eventRef, known = payload.knownRefs || [];
+    var broken = brokenKeys_(ev);
+    if (broken.length) throw new Error('「場次」表有 ' + broken.length + ' 列的代號是空的或錯誤值（第 ' + broken.slice(0, 5).join('、') + ' 列）。為了不把資料弄亂，這次沒有刪。');
+    var key = String(check_(ev, ref)[ev.idx.key]);
+    known.forEach(function (r) {
+      if (String(check_(tk, r)[tk.idx.event_key]) !== key) throw new Error('STALE:這場的講題在試算表裡被改過了。請重新整理。');
+    });
+    var count = tk.rows.filter(function (r) { return String(r[tk.idx.event_key]) === key; }).length;
+    if (count !== known.length) throw new Error('STALE:這場的講題在試算表裡被新增或刪除了。請重新整理。');
+    // 由下往上刪，前面的列號才不會跑掉
+    known.map(function (r) { return r.row; }).sort(function (a, b) { return b - a; }).forEach(function (r) { deleteRowSafe_(tk, r); });
+    deleteRowSafe_(ev, ref.row);
+    return fresh_(start);
+  });
 }
 
 // ---------- rundown（自動） ----------

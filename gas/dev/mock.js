@@ -55,6 +55,13 @@
       } else slots.slice(rows.length).sort(function (a, b) { return b - a; }).forEach(function (r) { tk.rows.splice(r - 2, 1); });
       return fresh({ key: key });
     },
+    api_deleteEvent: function (p) {
+      var key = check(ev, p.eventRef)[ev.idx.key];
+      (p.knownRefs || []).forEach(function (r) { if (check(tk, r)[tk.idx.event_key] !== key) throw new Error('STALE:這場的講題在試算表裡被改過了。'); });
+      (p.knownRefs || []).map(function (r) { return r.row; }).sort(function (a, b) { return b - a; }).forEach(function (r) { tk.rows.splice(r - 2, 1); });
+      ev.rows.splice(p.eventRef.row - 2, 1);
+      return fresh();
+    },
     api_rebuildRundown: function () { return { ms: 0 }; },
   };
 

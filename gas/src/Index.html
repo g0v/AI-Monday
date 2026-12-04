@@ -89,6 +89,8 @@
   .secondary { height: 48px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); padding: 0 16px; font-weight: 600; }
   .secondary.danger { color: var(--danger); border-color: var(--danger); }
   .guard .primary { flex: none; }
+  .primary.danger-fill { background: var(--danger); color: #fff; }
+  .foot .note small { font-size: 12px; }
   .debug { font-size: 12px; color: var(--muted); text-align: center; max-width: 720px; margin: 4px auto 0; font-variant-numeric: tabular-nums; }
 
   /* ---------- 列表 ---------- */
@@ -210,7 +212,6 @@
   .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; margin: 0 12px 10px; background: var(--line); border-radius: 8px; }
   .tabs button { position: relative; border: 0; background: none; border-radius: 6px; height: 34px; font-size: 14px; color: var(--muted); display: flex; align-items: center; justify-content: center; gap: 6px; }
   .tabs button[aria-selected="true"] { background: var(--surface); color: var(--text); font-weight: 600; }
-  .tab-n { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600; display: inline-grid; place-items: center; }
   .tab-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); }
   .one-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chip.chip-left { margin-left: 0; }
@@ -259,6 +260,7 @@
     reload: '<svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 11-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>',
     chev: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
     x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3"/></svg>',
     ext: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/></svg>',
     sheet: '<svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 3v18"/></svg>',
     up: '<svg viewBox="0 0 24 24"><path d="M18 15l-6-6-6 6"/></svg>',
@@ -387,7 +389,7 @@
   }
   function hasNewInput() { var m = state.model; return JSON.stringify(m.event) !== m.orig.event || m.talks.some(function (t) { return !talkIsEmpty(talkPayload(t.data)); }); }
   function openEvent(key, push) {
-    state.sel = key; state.mode = 'event'; state.model = buildModel(key); state.guard = null; state.swiped = null; state.errors = null; state.stale = false;
+    state.sel = key; state.mode = 'event'; state.model = buildModel(key); state.guard = null; state.swiped = null; state.confirmDelete = false; state.errors = null; state.stale = false;
     if (push !== false) { try { google.script.history.push({ mode: 'event', sel: key }); } catch (e) {} }
     render({ resetMain: true }); checkSite();
   }
@@ -508,7 +510,8 @@
     }
     var m = state.model, ev = m.event;
     var title = m.isNew ? '新增場次' : (validDateLike(ev.date) ? md(ev.date) + ' ' + ev.series : '場次');
-    var bar = '<header class="bar"><button class="icon-btn back-list" data-act="back" aria-label="返回">' + I.back + '</button><h1>' + esc(title) + '</h1>' + siteBtn() + '</header>';
+    var bar = '<header class="bar"><button class="icon-btn back-list" data-act="back" aria-label="返回">' + I.back + '</button><h1>' + esc(title) + '</h1>' + siteBtn() +
+      (m.isNew ? '' : '<button class="icon-btn" data-act="ask-delete-event" aria-label="刪除這一場" title="刪除這一場">' + I.trash + '</button>') + '</header>';
     var top = state.errors ? '<div class="errors" role="alert">' + esc(state.errors) + (state.stale ? '<br><button data-act="reload">放棄我的修改，重新讀取</button>' : '') + '</div>' : '';
     var talks = m.talks.map(talkBlock).join('');
     var inner = top + eventBlock() +
@@ -523,6 +526,12 @@
 
   function foot() {
     var m = state.model, c = changes(m), dbg = window.__DEBUG && state.timing ? '<div class="debug">' + esc(state.timing.fn) + '：伺服器 ' + state.timing.server + 'ms・總共 ' + state.timing.total + 'ms</div>' : '';
+    if (state.confirmDelete) {
+      var n = m.talks.filter(function (t) { return t.ref && !talkIsEmpty(talkPayload(t.data)); }).length;
+      // 直接刪、不能復原，所以先確認；活動只是取消的話，停辦比刪除好（訂閱日曆會自動劃掉）
+      return '<div class="foot guard"><div class="inner"><span class="note">刪除這一場' + (n ? '和 ' + n + ' 個講題' : '') + '？<br><small>活動取消請改成「停辦」</small></span>' +
+        '<button class="secondary" data-act="cancel-delete">取消</button><button class="primary danger-fill" data-act="delete-event">刪除</button></div></div>';
+    }
     if (state.guard) {
       return '<div class="foot guard"><div class="inner"><span class="note">' + (m.isNew ? '新場次還沒建立' : '有 ' + c.n + ' 處修改還沒存') + '</span>' +
         '<button class="secondary danger" data-act="guard-leave">放棄修改</button><button class="primary" data-act="guard-stay">繼續編輯</button></div></div>';
@@ -556,7 +565,7 @@
     function b(v, label, extra) {
       return '<button type="button" role="tab" data-act="tab-card" data-s="' + scope + '" data-v="' + v + '" aria-selected="' + (cur === v) + '">' + label + extra + (bad[v] ? '<span class="tab-dot" aria-label="有錯誤"></span>' : '') + '</button>';
     }
-    return '<div class="tabs" role="tablist">' + b('basic', '基本資料', '') + b('more', '補充資料', filled ? '<span class="tab-n">' + filled + '</span>' : '') + '</div>';
+    return '<div class="tabs" role="tablist">' + b('basic', '基本資料', '') + b('more', '補充資料', '') + '</div>';
   }
   function eventFilled(f) { return [f.theme, f.notes_url, f.sponsor, f.memo].filter(Boolean).length + (f.promotions.length ? 1 : 0) + (f.series !== 'AI Monday' ? 1 : 0); }
   function talkFilled(f) { return (f.speakers.some(function (s) { return s.affiliation || s.url; }) ? 1 : 0) + [f.slides_url, f.video, f.license, f.keywords].filter(Boolean).length; }
@@ -911,6 +920,16 @@
       case 'toggle-sp': {
         var many2 = t.data.speakers.length > 1, cur = t.spOpen != null ? t.spOpen : (many2 ? null : 0);
         t.spOpen = cur === i ? -1 : i; render(); break;
+      }
+      case 'ask-delete-event': state.confirmDelete = true; state.guard = null; render(); break;
+      case 'cancel-delete': state.confirmDelete = false; render(); break;
+      case 'delete-event': {
+        var dm = state.model; state.confirmDelete = false; state.busy = true; render();
+        call('api_deleteEvent', { eventRef: dm.eventRef, knownRefs: dm.knownRefs }).then(function (r) {
+          state.busy = false; state.data = r.data; state.model = null; state.sel = null; state.mode = '';
+          toast('已刪除'); rebuildLater(); render();
+        }).catch(function (e) { var msg = errMsg(e); state.busy = false; state.stale = /^STALE:/.test(msg); state.errors = msg.replace(/^STALE:/, ''); render(); });
+        break;
       }
       case 'tab-card': if (b.dataset.s === 'e') state.model.eventTab = b.dataset.v; else talkByUid(b.dataset.s).tab = b.dataset.v; render(); break;
       case 'site-missing': toast('網站上還沒有這一場，網站每天早上更新'); break;

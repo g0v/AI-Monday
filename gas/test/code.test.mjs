@@ -24,3 +24,19 @@ test('代號是空的或 #REF! 的列要被點名', () => {
   ev.rows = [row('#REF!', '2026-02-08 (週日)'), row('', '2026-06-22 (週一)'), row('261209 (三) ｜AI Monday', '2026-12-09 (週三)'), row('', '')];
   assert.deepEqual([...ctx.brokenKeys_(ev)], [2, 3]);
 });
+
+test('刪掉放著陣列公式的那一列時，只清空資料、不刪整列', () => {
+  const log = [];
+  const formulasOf = { 2: ['=ARRAYFORMULA(B2:B&C2:C)', '', ''], 3: ['', '', ''] };
+  const sheet = {
+    getRange: (r, c, h, w) => ({
+      getFormulas: () => [formulasOf[r]],
+      clearContent: () => log.push(`clear ${r},${c}`),
+    }),
+    deleteRow: (r) => log.push(`delete ${r}`),
+  };
+  const t = { sheet, width: 3, computed: { 0: true } };
+  assert.equal(ctx.deleteRowSafe_(t, 3), 'deleted');
+  assert.equal(ctx.deleteRowSafe_(t, 2), 'cleared');
+  assert.deepEqual(log, ['delete 3', 'clear 2,2', 'clear 2,3']);
+});
