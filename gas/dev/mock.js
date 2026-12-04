@@ -18,10 +18,14 @@
       (talks[t.event_key] = talks[t.event_key] || []).push(t);
     });
     var events = [];
-    ev.rows.forEach(function (r, i) { var e = rowToEvent(r, ev.idx); if (!e.key || !e.date) return; e.ref = { row: i + 2, snap: snap(ev, r) }; events.push(e); });
+    ev.rows.forEach(function (r, i) { var e = rowToEvent(r, ev.idx); if (!e.key || !e.date || /^#/.test(e.key)) return; e.ref = { row: i + 2, snap: snap(ev, r) }; events.push(e); });
     return { events: events, talks: talks };
   }
-  function fresh(extra) { var o = extra || {}; o.data = dataset(); o.ms = 0; return o; }
+  function fresh(extra) {
+    var o = extra || {}; o.data = dataset(); o.ms = 0;
+    o.data.brokenRows = []; ev.rows.forEach(function (r, i) { var k = String(r[ev.idx.key]).trim(); if (isoDate(r[ev.idx.date]) && (!k || /^#/.test(k))) o.data.brokenRows.push(i + 2); });
+    return o;
+  }
 
   var api = {
     api_bootstrap: function () {

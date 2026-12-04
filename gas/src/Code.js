@@ -48,14 +48,25 @@ function book_() {
 function table_(name, cols, required) {
   var sh = book_().getSheetByName(name);
   if (!sh) throw new Error('找不到「' + name + '」分頁');
-  var shown = sh.getDataRange().getDisplayValues();
+  var range = sh.getDataRange();
+  var shown = range.getDisplayValues();
   var idx = headerIndex(shown[0], cols);
   var missing = missingCols(idx, cols, required);
   if (missing.length) throw new Error('「' + name + '」分頁找不到欄位：' + missing.join('、'));
-  return { sheet: sh, idx: idx, header: shown[0], width: shown[0].length, rows: shown.slice(1) };
+  return { sheet: sh, idx: idx, header: shown[0], width: shown[0].length, rows: shown.slice(1), computed: computedCols_(range.getFormulas()) };
 }
 function events_() { return table_(SHEET_EVENTS, EVENT_COLS, ['key', 'date', 'series', 'status', 'start_time', 'end_time']); }
 function talks_() { return table_(SHEET_TALKS, TALK_COLS, ['event_key', 'speakers', 'title']); }
+
+// 整欄由一條陣列公式算出來的欄位（例如「場次」表的代號：A2 一條 ARRAYFORMULA 往下長）。
+// 這種欄位一格都不能寫：公式長出來的格子，getFormulas 回報是「沒有公式」，看起來像普通格子，
+// 但只要在裡面寫一個值，陣列就長不下去，整欄變成 #REF!（2026-12-05 在副本上真的發生過）
+var ARRAY_FORMULA = /ARRAYFORMULA|^=\s*(BYROW|MAP|SCAN|MAKEARRAY|FILTER|SORT|UNIQUE|QUERY|IMPORTRANGE|SEQUENCE)\s*\(/i;
+function computedCols_(formulas) {
+  var out = {};
+  formulas.forEach(function (row) { row.forEach(function (f, c) { if (f && ARRAY_FORMULA.test(f)) out[c] = true; }); });
+  return out;
+}
 
 // 一列在這張表認得的欄位的內容，用來比對「有沒有人動過」
 function snap_(t, row) {
@@ -94,7 +105,7 @@ function writeRow_(t, rowNum, cells, tplRowNum) {
   }
   Object.keys(cells).forEach(function (k) {
     var c = t.idx[k];
-    if (c < 0) return;
+    if (c < 0 || t.computed[c]) return; // 陣列公式算的欄位：不寫，讓公式自己算
     var target = sh.getRange(rowNum, c + 1);
     if (f[c]) { if (tplRowNum !== rowNum) target.setFormulaR1C1(f[c]); return; } // 自己就是公式：它會自己重算
     if (cur && String(cur[c]) === String(cells[k])) return; // 沒變的格子不寫
@@ -149,17 +160,29 @@ function dataset_(ev, tk) {
   ev.rows.forEach(function (r, i) {
     if (isBlank_(r)) return;
     var e = rowToEvent(r, ev.idx);
-    if (!e.key || !e.date) return;
+    if (!e.key || !e.date || /^#/.test(e.key)) return;
     e.ref = { row: i + 2, snap: snap_(ev, r) };
     events.push(e);
   });
   return { events: events, talks: talks };
 }
 
+// 有日期、但代號是空的或錯誤值（#REF! 之類）的列。這些場次編輯器讀不到，要明講，不能默默少顯示
+function brokenKeys_(ev) {
+  var out = [];
+  ev.rows.forEach(function (r, i) {
+    var k = String(r[ev.idx.key]).trim();
+    if (isoDate(r[ev.idx.date]) && (!k || /^#/.test(k))) out.push(i + 2);
+  });
+  return out;
+}
+
 function fresh_(start, extra) {
   SpreadsheetApp.flush();
   var out = extra || {};
-  out.data = dataset_(events_(), talks_());
+  var ev = events_();
+  out.data = dataset_(ev, talks_());
+  out.data.brokenRows = brokenKeys_(ev);
   out.ms = Date.now() - start;
   return out;
 }
@@ -191,6 +214,9 @@ function api_saveEventAll(payload) {
   return withLock_(function () {
     var ev = events_(), tk = talks_();
     var data = payload.event, ref = payload.eventRef, talks = payload.talks || [], known = payload.knownRefs || [];
+    // 代號欄壞了（公式出錯、被擋住）就什麼都不寫：講題靠代號接到場次，寫下去只會越弄越亂
+    var broken = brokenKeys_(ev);
+    if (broken.length) throw new Error('「場次」表有 ' + broken.length + ' 列的代號是空的或錯誤值（第 ' + broken.slice(0, 5).join('、') + ' 列）。為了不把資料弄亂，這次沒有存。請先修好試算表的代號欄。');
 
     var others = ev.rows.map(function (r, i) { return { i: i, e: rowToEvent(r, ev.idx) }; })
       .filter(function (o) { return o.e.date && (!ref || o.i !== ref.row - 2); })
@@ -234,6 +260,8 @@ function api_saveEventAll(payload) {
 
     // ---- 講題 ----
     var slots = known.map(function (r) { return r.row; }).sort(function (a, b) { return a - b; });
+    // 代號是公式算的：讀回來是空的或錯誤值，代表公式壞了。這時寫講題會把講題接到空代號上，寧可整批停下來
+    if (!key || /^#/.test(key)) throw new Error('「場次」表的代號欄讀回來是「' + key + '」，公式可能壞了。請先修好試算表再存。');
     var rows = talks.map(function (t) { return talkToCells(t, key); });
     var n = Math.min(slots.length, rows.length);
     for (var i = 0; i < n; i++) writeRow_(tk, slots[i], rows[i], slots[i]);
