@@ -23,12 +23,16 @@ const get = async (gid) => parseCsv(await (await fetch(`https://docs.google.com/
 const [events, talks] = await Promise.all([get('1021523876'), get('2123466296')]);
 
 const src = (f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8');
-const inject = `<script>window.__SHEETS=${JSON.stringify({ events, talks }).replace(/</g, '\\u003c')};</script>
-<script>${src('../src/lib.js')}</script>
+// Index.html 裡的 GAS scriptlet 換成本機的東西：lib.js、試算表資料、假後端
+const inject = `<script>${src('../src/lib.js')}</script>
+<script>window.__SHEETS=${JSON.stringify({ events, talks }).replace(/</g, '\\u003c')};</script>
 <script>${src('./mock.js')}</script>`;
 // 正式環境的 viewport 由 Code.js 的 addMetaTag 加上，Index.html 本身沒有，預覽要自己補
 const html = src('../src/Index.html')
   .replace('<meta charset="utf-8">', '<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">')
-  .replace('<script>', inject + '\n<script>');
+  .replace("<?!= include_('LibClient') ?>", () => inject)
+  .replace('<?!= boot ?>', 'null') // 不預先帶資料：順便看得到 skeleton
+  .replace('<?!= debug ?>', 'true');
+if (html.includes('<?')) throw new Error('還有沒替換的 scriptlet');
 fs.writeFileSync(out, html);
 console.log(`✓ ${out}（${events.length - 1} 場、${talks.length - 1} 列講題）`);

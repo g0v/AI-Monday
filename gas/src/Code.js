@@ -1,41 +1,58 @@
 // AI Monday 編輯器：GAS 網頁應用程式（伺服器端）
 //
 // 資料仍然存在「場次」「講題」兩張表，格式完全不變，所以 civictech-tw-data 的同步程式不用改。
-// 這支程式只是幫忙填：一個表單填完一場，代號由它配對；每次存檔後重新產生「rundown（自動）」分頁。
+// 這支程式只是幫忙填：一個表單填完一場，代號由它配對；存檔後在背景重建「rundown（自動）」分頁。
 //
 // 部署設定（appsscript.json）：以「存取網頁應用程式的使用者」身分執行。
 // 寫入試算表用的是填寫者自己的權限，沒有編輯權限的人自然寫不進去，不用另外維護白名單。
 //
 // 怎麼確定改的是對的那一列：前端拿到每一列時，同時拿到那一列當下的內容（snap）。
 // 存檔前先比對，不一樣就代表有人在試算表裡動過，停下來請他重新整理，不要蓋掉別人的修改。
+//
+// 速度：GAS 每次讀試算表都要來回一趟（約 50～150ms），所以
+//   - 一個請求裡每張表只整張讀一次，寫入用批次，範本列的格式一次讀整列
+//   - 每個寫入 API 都直接回傳最新的全部資料，前端不用再打第二次
+//   - rundown 不在存檔的路上重建，前端存完再另外叫 api_rebuildRundown，不等它
+//   - 開頁時就把全部資料塞進 HTML（doGet），切換場次不用問伺服器
 
 var SHEET_EVENTS = '場次';
 var SHEET_TALKS = '講題';
 var SHEET_RUNDOWN = 'rundown（自動）';
 
-function doGet() {
-  return HtmlService.createTemplateFromFile('Index').evaluate()
+function doGet(e) {
+  var t = HtmlService.createTemplateFromFile('Index');
+  var boot = null;
+  try { boot = api_bootstrap(); } catch (err) { boot = { error: String(err.message || err) }; }
+  // 直接嵌進 <script>：先把 < 跳脫，內容裡出現 </script> 也不會提早結束
+  t.boot = JSON.stringify(boot).replace(/</g, '\\u003c');
+  t.debug = !!(e && e.parameter && e.parameter.debug);
+  return t.evaluate()
     .setTitle('AI Monday 編輯器')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover');
 }
 
+// 給 Index.html 的 <?!= include_('LibClient') ?> 用
+function include_(name) { return HtmlService.createHtmlOutputFromFile(name).getContent(); }
+
 // ---------- 試算表存取 ----------
 
+var book__ = null;
 function book_() {
+  if (book__) return book__;
   // 先看指令碼屬性，再看 Config.js；都沒有就用指令碼附著的那份試算表
   var id = PropertiesService.getScriptProperties().getProperty('SHEET_ID') || (typeof SHEET_ID !== 'undefined' && SHEET_ID);
-  return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
+  book__ = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
+  return book__;
 }
 
 function table_(name, cols, required) {
   var sh = book_().getSheetByName(name);
   if (!sh) throw new Error('找不到「' + name + '」分頁');
-  var range = sh.getDataRange();
-  var shown = range.getDisplayValues();
+  var shown = sh.getDataRange().getDisplayValues();
   var idx = headerIndex(shown[0], cols);
   var missing = missingCols(idx, cols, required);
   if (missing.length) throw new Error('「' + name + '」分頁找不到欄位：' + missing.join('、'));
-  return { sheet: sh, idx: idx, header: shown[0], rows: shown.slice(1) };
+  return { sheet: sh, idx: idx, header: shown[0], width: shown[0].length, rows: shown.slice(1) };
 }
 function events_() { return table_(SHEET_EVENTS, EVENT_COLS, ['key', 'date', 'series', 'status', 'start_time', 'end_time']); }
 function talks_() { return table_(SHEET_TALKS, TALK_COLS, ['event_key', 'speakers', 'title']); }
@@ -59,28 +76,30 @@ function check_(t, ref) {
 }
 
 function withLock_(fn) {
-  var lock = LockService.getDocumentLock() || LockService.getScriptLock();
+  var lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) throw new Error('有其他人正在存檔，請稍後再試一次。');
   try { return fn(); } finally { lock.releaseLock(); }
 }
 
-// 新的一列照「範本列」的方式寫：範本那格是公式就複製公式，否則寫值並沿用儲存格格式。
-// 試算表的代號、日期欄可能是公式或日期格式，這樣不管它現在是哪一種，新資料都會跟舊資料長得一樣
-function writeRow_(t, rowNum, cells, templateRowNum) {
-  var sh = t.sheet;
+// 把一列寫成 cells 的內容。範本列（新增時是隔壁一列、編輯時是自己）的那格是公式就照公式，
+// 否則寫值並沿用它的格式。試算表的代號、日期欄可能是公式或日期值，這樣新資料會跟舊資料長得一樣。
+// 範本整列一次讀完（三次呼叫），不要逐格讀：逐格讀每次都要來回一趟，一列就要幾秒
+function writeRow_(t, rowNum, cells, tplRowNum) {
+  var sh = t.sheet, w = t.width;
+  var f = [], v = [], nf = [], cur = null;
+  if (tplRowNum) {
+    var tpl = sh.getRange(tplRowNum, 1, 1, w);
+    f = tpl.getFormulasR1C1()[0]; v = tpl.getValues()[0]; nf = tpl.getNumberFormats()[0];
+    if (tplRowNum === rowNum) cur = tpl.getDisplayValues()[0];
+  }
   Object.keys(cells).forEach(function (k) {
     var c = t.idx[k];
     if (c < 0) return;
     var target = sh.getRange(rowNum, c + 1);
-    var tplValue = null, tplFormat = '';
-    if (templateRowNum) {
-      var tpl = sh.getRange(templateRowNum, c + 1);
-      var f = tpl.getFormulaR1C1();
-      if (f) { target.setFormulaR1C1(f); return; }
-      tplValue = tpl.getValue(); tplFormat = tpl.getNumberFormat();
-      if (templateRowNum !== rowNum) target.setNumberFormat(tplFormat);
-    }
-    target.setValue(valueFor_(k, cells[k], tplValue, tplFormat));
+    if (f[c]) { if (tplRowNum !== rowNum) target.setFormulaR1C1(f[c]); return; } // 自己就是公式：它會自己重算
+    if (cur && String(cur[c]) === String(cells[k])) return; // 沒變的格子不寫
+    if (tplRowNum && tplRowNum !== rowNum && nf[c]) target.setNumberFormat(nf[c]);
+    target.setValue(valueFor_(k, cells[k], v[c], nf[c]));
   });
 }
 
@@ -100,56 +119,70 @@ function valueFor_(k, v, tplValue, tplFormat) {
   return v;
 }
 
-// 新的一列要繼承格式、下拉選單：用 insertRowAfter，再拿隔壁一列當範本
-function insertAt_(sh, beforeRowNum, lastRowNum) {
-  if (beforeRowNum > lastRowNum) { sh.insertRowAfter(lastRowNum); return { row: lastRowNum + 1, tpl: lastRowNum >= 2 ? lastRowNum : null }; }
-  sh.insertRowBefore(beforeRowNum);
-  return { row: beforeRowNum, tpl: beforeRowNum + 1 };
+// 新的一列沿用範本列的格式與下拉選單
+function copyLook_(sh, tplRow, rowNum) {
+  if (!tplRow) return;
+  var w = sh.getLastColumn();
+  var src = sh.getRange(tplRow, 1, 1, w), dst = sh.getRange(rowNum, 1, 1, w);
+  src.copyTo(dst, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+  src.copyTo(dst, SpreadsheetApp.CopyPasteType.PASTE_DATA_VALIDATION, false);
 }
 
-// ---------- 給前端的 API ----------
-
-function api_bootstrap() {
-  var ev = events_();
-  var tk = talks_(), talkCount = {};
-  tk.rows.forEach(function (r) {
-    var t = rowToTalk(r, tk.idx);
-    if (t.event_key && !isHole_(t)) talkCount[t.event_key] = (talkCount[t.event_key] || 0) + 1;
-  });
-  var list = ev.rows.map(function (r, i) {
-    if (isBlank_(r)) return null;
-    var e = rowToEvent(r, ev.idx);
-    return { key: e.key, date: e.date, series: e.series, theme: e.theme, status: e.status, start_time: e.start_time, talks: talkCount[e.key] || 0 };
-  }).filter(Boolean);
-  var series = SERIES.slice();
-  list.forEach(function (e) { if (e.series && series.indexOf(e.series) < 0) series.push(e.series); });
-  return {
-    user: Session.getActiveUser().getEmail(),
-    sheetUrl: book_().getUrl(),
-    events: list,
-    options: { series: series, status: EVENT_STATUS, formats: FORMATS, licenses: LICENSES },
-  };
+function lastDataRow_(t) {
+  for (var i = t.rows.length - 1; i >= 0; i--) if (!isBlank_(t.rows[i])) return i + 2;
+  return 1;
 }
 
-function api_getEvent(key) {
-  var ev = events_(), tk = talks_();
-  var i = ev.rows.findIndex(function (r) { return String(r[ev.idx.key]) === key; });
-  if (i < 0) throw new Error('找不到場次「' + key + '」，可能剛被改名或刪掉了。請回列表重新整理。');
-  var talks = [];
+// ---------- 給前端的資料 ----------
+
+// 全部場次與講題。量很小（一年十幾場），整包給前端，切換場次就不用再問伺服器
+function dataset_(ev, tk) {
+  var talks = {};
   tk.rows.forEach(function (r, j) {
-    if (String(r[tk.idx.event_key]) !== key) return;
     var t = rowToTalk(r, tk.idx);
+    if (!t.event_key) return;
     t.ref = { row: j + 2, snap: snap_(tk, r) };
     t.placeholder = isHole_(t);
-    talks.push(t);
+    (talks[t.event_key] = talks[t.event_key] || []).push(t);
   });
-  var e = rowToEvent(ev.rows[i], ev.idx);
-  e.ref = { row: i + 2, snap: snap_(ev, ev.rows[i]) };
-  return { event: e, talks: talks };
+  var events = [];
+  ev.rows.forEach(function (r, i) {
+    if (isBlank_(r)) return;
+    var e = rowToEvent(r, ev.idx);
+    if (!e.key || !e.date) return;
+    e.ref = { row: i + 2, snap: snap_(ev, r) };
+    events.push(e);
+  });
+  return { events: events, talks: talks };
 }
 
-// ref 為 null＝新增。回傳新的場次代號
+function fresh_(start, extra) {
+  SpreadsheetApp.flush();
+  var out = extra || {};
+  out.data = dataset_(events_(), talks_());
+  out.ms = Date.now() - start;
+  return out;
+}
+
+function api_bootstrap() {
+  var start = Date.now();
+  var out = fresh_(start, {
+    user: Session.getActiveUser().getEmail(),
+    sheetUrl: book_().getUrl(),
+  });
+  var series = SERIES.slice();
+  out.data.events.forEach(function (e) { if (e.series && series.indexOf(e.series) < 0) series.push(e.series); });
+  out.options = { series: series, status: EVENT_STATUS, formats: FORMATS, licenses: LICENSES };
+  return out;
+}
+
+function api_refresh() { return fresh_(Date.now()); }
+
+// ---------- 寫入 ----------
+
+// ref 為 null＝新增。回傳 { key, data }
 function api_saveEvent(data, ref) {
+  var start = Date.now();
   return withLock_(function () {
     var ev = events_();
     var others = ev.rows.map(function (r, i) { return { i: i, e: rowToEvent(r, ev.idx) }; })
@@ -163,23 +196,20 @@ function api_saveEvent(data, ref) {
     if (ref) {
       var row = check_(ev, ref);
       oldKey = String(row[ev.idx.key]);
-      // 日期或系列沒變就不重寫代號：保留試算表裡原本的寫法（公式或手打的字）
       var old = rowToEvent(row, ev.idx);
+      // 日期或系列沒變就不重寫代號與日期：保留試算表裡原本的寫法（公式、日期值或手打的字）
       if (old.date === data.date && old.series === data.series) delete cells.key;
-      // 原本就沒有的欄位不動，例如有些人會在備註寫給自己看的東西
-      ['meeting_url', 'memo'].forEach(function (k) { if (data[k] == null) delete cells[k]; });
       if (old.date === data.date) delete cells.date;
       rowNum = ref.row;
-      writeRow_(ev, rowNum, cells, rowNum); // 拿自己當範本：原本是公式的格子照舊是公式
-
+      writeRow_(ev, rowNum, cells, rowNum);
     } else {
       // 插在日期順序對的位置
       var before = ev.rows.findIndex(function (r) { var d = isoDate(r[ev.idx.date]); return d && d > data.date; });
-      var lastData = lastDataRow_(ev);
-      var at = insertAt_(ev.sheet, before < 0 ? lastData + 1 : before + 2, lastData);
-      rowNum = at.row;
-      copyLook_(ev.sheet, at.tpl, rowNum);
-      writeRow_(ev, rowNum, cells, at.tpl);
+      var lastData = lastDataRow_(ev), tpl;
+      if (before < 0) { ev.sheet.insertRowAfter(lastData); rowNum = lastData + 1; tpl = lastData >= 2 ? lastData : null; }
+      else { ev.sheet.insertRowBefore(before + 2); rowNum = before + 2; tpl = before + 3; }
+      copyLook_(ev.sheet, tpl, rowNum);
+      writeRow_(ev, rowNum, cells, tpl);
     }
     SpreadsheetApp.flush();
     var newKey = ev.sheet.getRange(rowNum, ev.idx.key + 1).getDisplayValue();
@@ -191,26 +221,13 @@ function api_saveEvent(data, ref) {
         if (String(r[tk.idx.event_key]) === oldKey) tk.sheet.getRange(j + 2, tk.idx.event_key + 1).setValue(newKey);
       });
     }
-    rebuildRundown_();
-    return newKey;
+    return fresh_(start, { key: newKey });
   });
-}
-
-function lastDataRow_(t) {
-  for (var i = t.rows.length - 1; i >= 0; i--) if (!isBlank_(t.rows[i])) return i + 2;
-  return 1;
-}
-// 新的一列沿用範本列的格式與下拉選單
-function copyLook_(sh, tplRow, rowNum) {
-  if (!tplRow) return;
-  var w = sh.getLastColumn();
-  var src = sh.getRange(tplRow, 1, 1, w), dst = sh.getRange(rowNum, 1, 1, w);
-  src.copyTo(dst, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
-  src.copyTo(dst, SpreadsheetApp.CopyPasteType.PASTE_DATA_VALIDATION, false);
 }
 
 // 新增講題：同一場有預留的空列就先填它；沒有就插在這場最後一個講題後面
 function api_saveTalk(eventKey, data, ref) {
+  var start = Date.now();
   return withLock_(function () {
     var errs = validateTalk(data);
     if (errs.length) throw new Error(errs.join('\n'));
@@ -238,8 +255,7 @@ function api_saveTalk(eventKey, data, ref) {
         writeRow_(tk, after + 1, cells, tplRow);
       }
     }
-    rebuildRundown_();
-    return true;
+    return fresh_(start);
   });
 }
 
@@ -256,57 +272,63 @@ function talkInsertPoint_(tk, ev, eventKey) {
 }
 
 function api_deleteTalk(ref) {
+  var start = Date.now();
   return withLock_(function () {
     var tk = talks_();
     check_(tk, ref);
     tk.sheet.deleteRow(ref.row);
-    rebuildRundown_();
-    return true;
+    return fresh_(start);
   });
 }
 
-// 上下移動：交換兩列的內容（只動這張表認得的欄位）
-function api_swapTalks(refA, refB) {
+// 拖拉排序：refs 是這場講題的新順序。這些講題現在佔的列（由上往下）就是位子，
+// 依新順序把整列內容填回去。有公式的欄位不搬，讓它自己重算
+function api_reorderTalks(eventKey, refs) {
+  var start = Date.now();
   return withLock_(function () {
     var tk = talks_();
-    var a = check_(tk, refA), b = check_(tk, refB);
-    if (String(a[tk.idx.event_key]) !== String(b[tk.idx.event_key])) throw new Error('STALE:兩個講題不在同一場，請重新整理。');
-    var cols = Object.keys(tk.idx).filter(function (k) { return tk.idx[k] >= 0 && k !== 'event_key'; });
-    cols.forEach(function (k) {
-      var c = tk.idx[k] + 1;
-      var ra = tk.sheet.getRange(refA.row, c), rb = tk.sheet.getRange(refB.row, c);
-      var va = ra.getValue(), vb = rb.getValue();
-      ra.setValue(vb); rb.setValue(va);
+    refs.forEach(function (ref) {
+      var row = check_(tk, ref);
+      if (String(row[tk.idx.event_key]) !== eventKey) throw new Error('STALE:講題已經不屬於這一場了。請重新整理。');
     });
-    rebuildRundown_();
-    return true;
+    var slots = refs.map(function (r) { return r.row; }).sort(function (a, b) { return a - b; });
+    var top = slots[0], h = slots[slots.length - 1] - top + 1, w = tk.width;
+    var block = tk.sheet.getRange(top, 1, h, w);
+    var values = block.getValues(), formulas = block.getFormulas();
+    var src = refs.map(function (r) { return values[r.row - top]; });
+    slots.forEach(function (rowNum, i) {
+      var out = src[i];
+      var hasFormula = formulas[rowNum - top].some(Boolean);
+      if (!hasFormula) { tk.sheet.getRange(rowNum, 1, 1, w).setValues([out]); return; }
+      out.forEach(function (val, c) { if (!formulas[rowNum - top][c]) tk.sheet.getRange(rowNum, c + 1).setValue(val); });
+    });
+    return fresh_(start);
   });
 }
 
 // ---------- rundown（自動） ----------
 
+// 前端存檔成功後另外呼叫、不等它。有人正在存就跳過：下一次存檔會再重建
+function api_rebuildRundown() {
+  var start = Date.now();
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) return { skipped: true };
+  try { rebuildRundown_(); } finally { lock.releaseLock(); }
+  return { ms: Date.now() - start };
+}
+
 function rebuildRundown_() {
-  SpreadsheetApp.flush();
-  var ev = events_(), tk = talks_();
-  var events = ev.rows.filter(function (r) { return !isBlank_(r); })
-    .map(function (r) { return rowToEvent(r, ev.idx); })
-    .filter(function (e) { return e.date && e.key; })
-    .sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
-  var byKey = {};
-  // 預留的空位也照樣列出，rundown 上顯示「（待邀約）」
-  tk.rows.forEach(function (r) {
-    var t = rowToTalk(r, tk.idx);
-    if (t.event_key) (byKey[t.event_key] = byKey[t.event_key] || []).push(t);
-  });
-  var out = buildRundown(events, byKey);
+  var d = dataset_(events_(), talks_());
+  var events = d.events.slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+  var out = buildRundown(events, d.talks); // 預留的空位也照樣列出，顯示「（待邀約）」
 
   var book = book_();
   var sh = book.getSheetByName(SHEET_RUNDOWN) || book.insertSheet(SHEET_RUNDOWN);
-  var W = RUNDOWN_HEADER.length;
-  var all = sh.getRange(1, 1, Math.max(sh.getMaxRows(), 1), Math.max(sh.getMaxColumns(), W));
-  all.breakApart(); all.clear(); all.clearDataValidations();
-  var n = out.values.length + 1;
+  var W = RUNDOWN_HEADER.length, n = out.values.length + 1;
   if (sh.getMaxRows() < n) sh.insertRowsAfter(sh.getMaxRows(), n - sh.getMaxRows());
+  if (sh.getMaxColumns() < W) sh.insertColumnsAfter(sh.getMaxColumns(), W - sh.getMaxColumns());
+  var all = sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns());
+  all.breakApart(); all.clear();
 
   var body = sh.getRange(1, 1, n, W);
   // 全部寫成文字：講者名字、時間都不要被試算表自動轉型
@@ -316,12 +338,19 @@ function rebuildRundown_() {
   sh.getRange(1, 1, 1, W).setFontWeight('bold').setBackground('#18181b').setFontColor('#ffffff');
   sh.setFrozenRows(1);
 
-  out.blocks.forEach(function (b) {
-    var top = b.top + 2;
-    sh.getRange(top, 1, b.height, 1).merge().setFontWeight('bold');
-    sh.getRange(top, 2, 1, W - 1).setBackground('#e7ecfc').setFontWeight('bold');
-    sh.getRange(top + b.height - 1, 1, 1, W).setBorder(null, null, true, null, null, null, '#c4c4cc', SpreadsheetApp.BorderStyle.SOLID);
-  });
+  if (out.blocks.length) {
+    var heads = [], dates = [], ends = [];
+    out.blocks.forEach(function (b) {
+      var top = b.top + 2;
+      dates.push(sh.getRange(top, 1, b.height, 1).getA1Notation());
+      heads.push(sh.getRange(top, 2, 1, W - 1).getA1Notation());
+      ends.push(sh.getRange(top + b.height - 1, 1, 1, W).getA1Notation());
+    });
+    out.blocks.forEach(function (b) { if (b.height > 1) sh.getRange(b.top + 2, 1, b.height, 1).merge(); });
+    sh.getRangeList(dates).setFontWeight('bold');
+    sh.getRangeList(heads).setBackground('#e7ecfc').setFontWeight('bold');
+    sh.getRangeList(ends).setBorder(null, null, true, null, null, null, '#c4c4cc', SpreadsheetApp.BorderStyle.SOLID);
+  }
   [110, 56, 180, 360, 48, 160, 160, 80].forEach(function (w, i) { sh.setColumnWidth(i + 1, w); });
 
   // 只是提醒，不是鎖死：這頁每次存檔都會被重寫，直接改會被蓋掉
