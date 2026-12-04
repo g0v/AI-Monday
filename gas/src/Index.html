@@ -182,7 +182,14 @@
   /* 選項排成一列往右，左右滑動；右邊還有選項時邊緣淡出提示（JS 依捲動位置加上 .more-right） */
   .chips { display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; margin: 0 -2px; padding: 0 2px; }
   .chips::-webkit-scrollbar { display: none; }
-  .chips.more-right { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
+  /* 淡出疊在上面一層，不要改到捲動的那一列本身：
+     改捲動元素的 mask，iPhone Safari 會打斷正在進行的慣性滑動，滑回左邊時就像卡住 */
+  .chips-wrap { position: relative; }
+  .chips-wrap::before, .chips-wrap::after { content: ''; position: absolute; top: 0; bottom: 0; width: 32px; pointer-events: none; opacity: 0; transition: opacity .15s; z-index: 1; }
+  .chips-wrap::before { left: -2px; background: linear-gradient(to left, transparent, var(--surface)); }
+  .chips-wrap::after { right: -2px; background: linear-gradient(to right, transparent, var(--surface)); }
+  .chips-wrap.fade-l::before, .chips-wrap.fade-r::after { opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { .chips-wrap::before, .chips-wrap::after { transition: none; } }
   .chips button { flex: none; white-space: nowrap; min-height: 40px; padding: 0 14px; border: 1px solid var(--line); background: var(--surface); border-radius: 999px; font-size: 15px; }
   .chips button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
   textarea.short { min-height: 44px; }
@@ -212,6 +219,13 @@
   input[type=date], input[type=time] { -webkit-appearance: none; appearance: none; min-width: 0; display: block; }
   input::-webkit-date-and-time-value { text-align: left; min-height: 1.5em; }
   .two > .field { min-width: 0; }
+  .sp-list { display: grid; gap: 8px; }
+  .sprow { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+  .sprow-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 2px; padding: 2px 4px; min-height: 56px; }
+  .sprow-head > .summary:first-child { grid-column: 1 / 3; padding-left: 10px; }
+  .sprow-head .summary .t { font-weight: 600; font-size: 15px; }
+  .sprow-head .summary .meta { font-size: 13px; }
+  .sprow-body { display: grid; gap: 8px; padding: 0 12px 12px; }
   .group { border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px; margin-bottom: 8px; display: grid; gap: 8px; }
   .group-head { display: flex; justify-content: space-between; align-items: center; font-size: 14px; color: var(--muted); }
   .remove { border: 0; background: none; color: var(--danger); font-size: 14px; padding: 8px 0; }
@@ -603,9 +617,9 @@
   // ---------- 欄位 ----------
   // scope：'e'＝場次，數字＝講題的 uid
   function chips(scope, name, options, value) {
-    return '<div class="chips" role="group">' + options.map(function (o) {
+    return '<div class="chips-wrap"><div class="chips" role="group">' + options.map(function (o) {
       return '<button type="button" data-chip="' + name + '" data-s="' + scope + '" data-v="' + esc(o) + '" aria-pressed="' + (o === value) + '">' + esc(o) + '</button>';
-    }).join('') + '</div>';
+    }).join('') + '</div></div>';
   }
   function text(scope, name, label, value, opt) {
     opt = opt || {};
@@ -654,12 +668,22 @@
       text(u, 'description', '簡介', f.description, { area: true, rows: 3 }) +
       '<div class="field"><span class="label">講者</span>' + names + '<button type="button" class="add-link" data-act="add-speaker" data-t="' + u + '">＋ 加一位講者</button></div>' +
       '<div class="field inline"><label for="f-' + u + '-duration_min">時間長度<small>（分鐘）</small></label><input id="f-' + u + '-duration_min" data-s="' + u + '" data-f="duration_min" type="number" inputmode="numeric" value="' + esc(f.duration_min) + '" autocomplete="off"></div>';
+    // 講者：一位一列，兩位以上可以拖拉換順序（基本資料裡的順序跟著變）；點開才出現單位與網址，一次開一位
+    var many = f.speakers.length > 1;
+    var spOpen = t.spOpen != null ? t.spOpen : (many ? null : 0);
     var detail = f.speakers.map(function (s, i) {
-        return '<div class="group"><div class="group-head"><span>' + esc(s.name || '第 ' + (i + 1) + ' 位講者') + '</span></div>' +
+      var open = spOpen === i;
+      var meta = [s.affiliation, s.url].filter(Boolean).join('・') || '還沒填單位、網址';
+      return '<div class="sprow' + (open ? ' open' : '') + '">' +
+        '<div class="sprow-head">' + (canDrag && many ? '<button type="button" class="handle shandle" aria-label="拖拉調整講者順序">' + I.grip + '</button>' : '') +
+        '<button type="button" class="summary" data-act="toggle-sp" data-t="' + u + '" data-i="' + i + '"><div class="t one-line">' + esc(s.name || '第 ' + (i + 1) + ' 位講者') + '</div><div class="meta one-line">' + esc(meta) + '</div></button>' +
+        '<button type="button" class="chev" data-act="toggle-sp" data-t="' + u + '" data-i="' + i + '" aria-expanded="' + open + '" aria-label="' + (open ? '收合' : '展開') + '單位與網址">' + I.chev + '</button></div>' +
+        (open ? '<div class="sprow-body">' +
           '<input type="text" data-s="' + u + '" data-sp="affiliation" data-i="' + i + '" value="' + esc(s.affiliation) + '" placeholder="單位（可以接單位官網）" aria-label="講者單位" autocomplete="off">' +
-          '<input type="url" inputmode="url" data-s="' + u + '" data-sp="url" data-i="' + i + '" value="' + esc(s.url) + '" placeholder="個人網址" aria-label="講者網址" autocomplete="off"></div>';
-      }).join('');
-    return '<div class="field"><span class="label">講者單位與網址</span>' + detail + '</div>' +
+          '<input type="url" inputmode="url" data-s="' + u + '" data-sp="url" data-i="' + i + '" value="' + esc(s.url) + '" placeholder="個人網址" aria-label="講者網址" autocomplete="off"></div>' : '') +
+        '</div>';
+    }).join('');
+    return '<div class="field"><span class="label">講者</span><div class="sp-list" id="sp-list-' + u + '">' + detail + '</div></div>' +
         text(u, 'slides_url', '簡報', f.slides_url, { type: 'url', inputmode: 'url', placeholder: 'https://' }) +
         '<div class="field"><span class="label">錄影授權</span>' + chips(u, 'license', o.licenses, f.license) + '</div>' +
         (f.license === '無錄影' ? '' : text(u, 'video', '影片', f.video, { type: 'url', inputmode: 'url', placeholder: 'YouTube 網址，可以帶時間點' })) +
@@ -667,8 +691,12 @@
   }
 
   // ---------- 重畫 ----------
-  var sortable = null, promoSortable = null;
-  function fadeChips(el) { el.classList.toggle('more-right', el.scrollLeft + el.clientWidth < el.scrollWidth - 2); }
+  var sortable = null, promoSortable = null, spSortable = null;
+  function fadeChips(el) {
+    var w = el.parentNode;
+    w.classList.toggle('fade-l', el.scrollLeft > 2);
+    w.classList.toggle('fade-r', el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+  }
   app.addEventListener('scroll', function (ev) { if (ev.target.classList && ev.target.classList.contains('chips')) fadeChips(ev.target); }, true);
   window.addEventListener('resize', function () { app.querySelectorAll('.chips').forEach(fadeChips); });
   function grow(el) { el.style.height = 'auto'; el.style.height = (el.scrollHeight + 2) + 'px'; }
@@ -696,6 +724,7 @@
 
     if (sortable) { sortable.destroy(); sortable = null; }
     if (promoSortable) { promoSortable.destroy(); promoSortable = null; }
+    if (spSortable) { spSortable.destroy(); spSortable = null; }
     app.innerHTML = '<div class="shell" data-mode="' + state.mode + '">' + listPane() + mainPane() + '</div>';
 
     app.querySelectorAll('textarea').forEach(grow);
@@ -715,6 +744,21 @@
       sortable = Sortable.create(tl, { handle: '.handle', draggable: '.block', animation: reduce ? 0 : 150,
         onStart: function () { dragStart(tl); },
         onEnd: function (ev) { dragEnd(tl); if (ev.oldIndex !== ev.newIndex) move(ev.oldIndex, ev.newIndex); else flushRender(); } });
+    }
+    var openTalk = state.model && state.model.talks.filter(function (t) { return t.open && !t.deleted; })[0];
+    var sl = openTalk && document.getElementById('sp-list-' + openTalk.uid);
+    if (canDrag && sl && openTalk.data.speakers.length > 1) {
+      spSortable = Sortable.create(sl, { handle: '.shandle', draggable: '.sprow', animation: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 150,
+        onStart: function () { dragStart(); },
+        onEnd: function (ev) {
+          dragEnd();
+          if (ev.oldIndex === ev.newIndex) { flushRender(); return; }
+          var sp = openTalk.data.speakers, op = openTalk.spOpen;
+          var openSp = op != null && op >= 0 ? sp[op] : null; // 展開的那位跟著搬
+          sp.splice(ev.newIndex, 0, sp.splice(ev.oldIndex, 1)[0]);
+          openTalk.spOpen = openSp ? sp.indexOf(openSp) : op;
+          render();
+        } });
     }
     var pl = document.getElementById('promo-list');
     if (canDrag && pl && state.model.event.promotions.length > 1) {
@@ -864,6 +908,10 @@
       case 'open': if (b.dataset.key !== state.sel || !state.mode) leave(function () { openEvent(b.dataset.key); }); break;
       case 'new-event': leave(newEvent); break;
       case 'toggle-event': openOnly(state.model.eventOpen ? null : 'e'); break;
+      case 'toggle-sp': {
+        var many2 = t.data.speakers.length > 1, cur = t.spOpen != null ? t.spOpen : (many2 ? null : 0);
+        t.spOpen = cur === i ? -1 : i; render(); break;
+      }
       case 'tab-card': if (b.dataset.s === 'e') state.model.eventTab = b.dataset.v; else talkByUid(b.dataset.s).tab = b.dataset.v; render(); break;
       case 'site-missing': toast('網站上還沒有這一場，網站每天早上更新'); break;
       case 'toggle-talk': if (t && !t.deleted) openOnly(t.open ? null : t.uid); break;
@@ -883,7 +931,7 @@
       case 'add-promo': state.model.event.promotions.push(''); render(); break;
       case 'rm-promo': state.model.event.promotions.splice(i, 1); render(); break;
       case 'add-speaker': t.data.speakers.push({ name: '', affiliation: '', url: '' }); render(); break;
-      case 'rm-speaker': t.data.speakers.splice(i, 1); render(); break;
+      case 'rm-speaker': t.data.speakers.splice(i, 1); t.spOpen = null; render(); break;
       case 'up': case 'down': { var j = act === 'up' ? i - 1 : i + 1; if (j >= 0 && j < state.model.talks.length) move(i, j); break; }
       case 'save': save(); break;
     }
