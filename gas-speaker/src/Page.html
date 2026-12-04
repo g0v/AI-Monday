@@ -39,6 +39,13 @@
   .inline { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   .inline label { margin: 0 !important; }
   .inline input { width: 96px; flex: none; text-align: right; }
+  .tabs { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; margin: 0 0 14px; background: var(--line); border-radius: 8px; box-shadow: 0 -14px 0 var(--bg); }
+  .tabs button { border: 0; background: none; border-radius: 6px; height: 36px; font-size: 15px; color: var(--muted); display: flex; align-items: center; justify-content: center; gap: 6px; }
+  .tabs button[aria-selected="true"] { background: var(--surface); color: var(--text); font-weight: 600; }
+  .tab-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); }
+  .prow { display: flex; gap: 4px; margin-bottom: 8px; }
+  .prow input { flex: 1; }
+  .prow .x { width: 44px; height: 44px; flex: none; }
   .sp { border: 1px solid var(--line); border-radius: var(--r-md); padding: 10px; margin-bottom: 8px; display: grid; gap: 8px; background: var(--surface); }
   .sp-head { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--muted); }
   .x { border: 0; background: none; color: var(--muted); width: 36px; height: 32px; font-size: 20px; line-height: 1; }
@@ -84,6 +91,9 @@
     license: boot.talk.license, keywords: boot.talk.keywords.join('、'),
   } : null;
   var view = boot.ok ? 'form' : 'closed', busy = false, errors = null, result = null;
+  // 兩個分頁，跟編輯器一樣：基本資料（講座前就要有的）／補充資料（單位、網址、簡報、錄影…）
+  var tab = 'basic', errTabs = {};
+  var MORE_ERR = /單位|網址|簡報|影片|授權|關鍵字/;
 
   function screen(icon, off, title, text, button) {
     return '<main><div class="inner"><div class="big"><div class="dot' + (off ? ' off' : '') + '">' + icon + '</div><h1>' + esc(title) + '</h1><p>' + text + '</p></div></div></main>' +
@@ -91,29 +101,40 @@
   }
   function formHtml() {
     var e = boot.event, when = [md(e.date) + (e.start_time ? ' ' + e.start_time + (e.end_time ? '–' + e.end_time : '') : ''), e.format, e.venue].filter(Boolean).join('・');
-    var sp = f.speakers.map(function (s, i) {
-      return '<div class="sp"><div class="sp-head"><span>第 ' + (i + 1) + ' 位講者</span>' + (f.speakers.length > 1 ? '<button type="button" class="x" data-act="rm" data-i="' + i + '" aria-label="移除這位講者">×</button>' : '') + '</div>' +
-        '<input data-sp="name" data-i="' + i + '" value="' + esc(s.name) + '" placeholder="名字" aria-label="講者名字" autocomplete="off">' +
-        '<input data-sp="affiliation" data-i="' + i + '" value="' + esc(s.affiliation) + '" placeholder="單位（可以接單位官網網址）" aria-label="單位" autocomplete="off">' +
-        '<input data-sp="url" data-i="' + i + '" type="url" inputmode="url" value="' + esc(s.url) + '" placeholder="個人網址" aria-label="個人網址" autocomplete="off"></div>';
-    }).join('');
-    var lic = boot.options.licenses.map(function (o) { return '<button type="button" data-lic="' + esc(o) + '" aria-pressed="' + (f.license === o) + '">' + esc(o) + '</button>'; }).join('');
+    function tabBtn(v, label) { return '<button type="button" role="tab" data-tab="' + v + '" aria-selected="' + (tab === v) + '">' + label + (errTabs[v] ? '<span class="tab-dot" aria-label="有錯誤"></span>' : '') + '</button>'; }
+    var body;
+    if (tab === 'basic') {
+      var names = f.speakers.map(function (s, i) {
+        return '<div class="prow"><input data-sp="name" data-i="' + i + '" value="' + esc(s.name) + '" placeholder="名字" aria-label="第 ' + (i + 1) + ' 位講者" autocomplete="off">' +
+          (f.speakers.length > 1 ? '<button type="button" class="x" data-act="rm" data-i="' + i + '" aria-label="移除這位講者">×</button>' : '') + '</div>';
+      }).join('');
+      body = '<div class="field"><label for="f-title">講題</label><textarea id="f-title" data-f="title" rows="1">' + esc(f.title) + '</textarea></div>' +
+        '<div class="field"><label for="f-description">簡介</label><textarea id="f-description" data-f="description" rows="3">' + esc(f.description) + '</textarea></div>' +
+        '<div class="field"><span class="label">講者</span>' + names + '<button type="button" class="add" data-act="add">＋ 加一位講者</button></div>' +
+        '<div class="field inline"><label for="f-dur">時間長度<small>（分鐘）</small></label><input id="f-dur" data-f="duration_min" type="number" inputmode="numeric" value="' + esc(f.duration_min) + '"></div>';
+    } else {
+      var detail = f.speakers.map(function (s, i) {
+        return '<div class="sp"><div class="sp-head"><span>' + esc(s.name || '第 ' + (i + 1) + ' 位講者') + '</span></div>' +
+          '<input data-sp="affiliation" data-i="' + i + '" value="' + esc(s.affiliation) + '" placeholder="單位（可以接單位官網網址）" aria-label="單位" autocomplete="off">' +
+          '<input data-sp="url" data-i="' + i + '" type="url" inputmode="url" value="' + esc(s.url) + '" placeholder="個人網址" aria-label="個人網址" autocomplete="off"></div>';
+      }).join('');
+      var lic = boot.options.licenses.map(function (o) { return '<button type="button" data-lic="' + esc(o) + '" aria-pressed="' + (f.license === o) + '">' + esc(o) + '</button>'; }).join('');
+      body = '<div class="field"><span class="label">講者單位與網址</span>' + detail + '</div>' +
+        '<div class="field"><label for="f-slides">簡報</label><input id="f-slides" data-f="slides_url" type="url" inputmode="url" value="' + esc(f.slides_url) + '" placeholder="https://"></div>' +
+        '<div class="field"><span class="label">錄影授權</span><div class="chips" role="group">' + lic + '</div></div>' +
+        (f.license === '無錄影' ? '' : '<div class="field"><label for="f-video">影片</label><input id="f-video" data-f="video" type="url" inputmode="url" value="' + esc(f.video) + '" placeholder="YouTube 網址"></div>') +
+        '<div class="field"><label for="f-kw">關鍵字</label><input id="f-kw" data-f="keywords" value="' + esc(f.keywords) + '" placeholder="用頓號分隔，例如：地端模型、醫療"></div>';
+    }
     return '<main><div class="inner">' +
       '<div class="card"><div class="when">' + esc(when) + '</div><div class="theme">' + esc(e.theme || e.series) + '</div></div>' +
       (boot.pendingCount ? '<div class="notice">你上次送出的修改還在等工作小組確認，下面已經幫你填上。要改就直接改，再送一次。</div>' : '') +
-      (errors ? '<div class="errors" role="alert">' + esc(errors) + '</div>' : '') +
-      '<div class="field"><label for="f-title">講題</label><textarea id="f-title" data-f="title" rows="1">' + esc(f.title) + '</textarea></div>' +
-      '<div class="field"><label for="f-description">簡介</label><textarea id="f-description" data-f="description" rows="3">' + esc(f.description) + '</textarea></div>' +
-      '<div class="field"><span class="label">講者</span>' + sp + '<button type="button" class="add" data-act="add">＋ 加一位講者</button></div>' +
-      '<div class="field inline"><label for="f-dur">時間長度<small>（分鐘）</small></label><input id="f-dur" data-f="duration_min" type="number" inputmode="numeric" value="' + esc(f.duration_min) + '"></div>' +
-      '<div class="field"><label for="f-slides">簡報</label><input id="f-slides" data-f="slides_url" type="url" inputmode="url" value="' + esc(f.slides_url) + '" placeholder="https://"></div>' +
-      '<div class="field"><span class="label">錄影授權</span><div class="chips" role="group">' + lic + '</div></div>' +
-      (f.license === '無錄影' ? '' : '<div class="field"><label for="f-video">影片</label><input id="f-video" data-f="video" type="url" inputmode="url" value="' + esc(f.video) + '" placeholder="YouTube 網址"></div>') +
-      '<div class="field"><label for="f-kw">關鍵字</label><input id="f-kw" data-f="keywords" value="' + esc(f.keywords) + '" placeholder="用頓號分隔，例如：地端模型、醫療"></div>' +
+      '<div class="tabs" role="tablist">' + tabBtn('basic', '基本資料') + tabBtn('more', '補充資料') + '</div>' +
+      (errors ? '<div class="errors" role="alert">' + esc(errors) + '</div>' : '') + body +
       '</div></main>' +
       '<div class="foot"><div class="inner2"><button class="primary" data-act="submit"' + (busy ? ' disabled' : '') + '>' + (busy ? '<span class="spinner" aria-hidden="true"></span>送出中' : '送出修改') + '</button>' +
-      '<div class="hint">工作小組確認後才會更新到網站・這條連結 ' + md(boot.expires) + ' 前都能用</div></div></div>';
+      '<div class="hint">工作小組確認後才會更新到網站・這條連結 ' + mdShort(boot.expires) + ' 前都能用</div></div></div>';
   }
+  function mdShort(iso) { var p = iso.split('-').map(Number); return p[1] + '/' + p[2]; }
   function render() {
     document.body.classList.toggle('busy', busy);
     var html;
@@ -141,6 +162,8 @@
     else if (el.dataset.sp) f.speakers[+el.dataset.i][el.dataset.sp] = el.value;
   });
   app.addEventListener('click', function (ev) {
+    var tb = ev.target.closest('[data-tab]');
+    if (tb) { tab = tb.dataset.tab; render(); app.querySelector('main').scrollTop = 0; return; }
     var lic = ev.target.closest('[data-lic]');
     if (lic) { f.license = f.license === lic.dataset.lic ? '' : lic.dataset.lic; render(); return; }
     var b = ev.target.closest('[data-act]'); if (!b || busy) return;
@@ -154,7 +177,9 @@
   function submit() {
     // 跟伺服器、編輯器同一份規則（lib.js），填錯當下就知道
     var norm = talkNorm(f), errs = validateTalk(norm);
-    if (errs.length) { errors = errs.join('\n'); render(); app.querySelector('main').scrollTop = 0; return; }
+    errTabs = {};
+    errs.forEach(function (m) { errTabs[MORE_ERR.test(m) ? 'more' : 'basic'] = true; });
+    if (errs.length) { errors = errs.join('\n'); tab = errTabs.basic ? 'basic' : 'more'; render(); app.querySelector('main').scrollTop = 0; return; }
     errors = null; busy = true; render();
     google.script.run.withSuccessHandler(function (r) { busy = false; result = r; view = 'done'; render(); })
       .withFailureHandler(function (e) { busy = false; errors = String((e && e.message) || e).replace(/^(Error|Exception):\s*/, ''); render(); app.querySelector('main').scrollTop = 0; })
