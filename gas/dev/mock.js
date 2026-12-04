@@ -5,16 +5,23 @@
   var S = window.__SHEETS;
   var ev = { header: S.events[0], rows: S.events.slice(1) }, tk = { header: S.talks[0], rows: S.talks.slice(1) };
   ev.idx = headerIndex(ev.header, EVENT_COLS); tk.idx = headerIndex(tk.header, TALK_COLS);
-  function snap(t, r) { return Object.keys(t.idx).filter(function (k) { return t.idx[k] >= 0; }).map(function (k) { return String(r[t.idx[k]]); }).join('␞'); }
+  function snap(t, r) { return Object.keys(t.idx).filter(function (k) { return t.idx[k] >= 0 && k !== 'link_code'; }).map(function (k) { return String(r[t.idx[k]]); }).join('␞'); }
   function hole(t) { return !t.speakers.length && !t.title && !t.description && !t.duration_min; }
   function check(t, ref) { var r = t.rows[ref.row - 2]; if (!r || snap(t, r) !== ref.snap) throw new Error('STALE:這一筆剛剛在試算表裡被改過了。請重新整理，看過最新的內容再改。'); return r; }
   function put(t, r, cells) { Object.keys(cells).forEach(function (k) { if (t.idx[k] >= 0) r[t.idx[k]] = k === 'date' ? dateText(cells[k]) : String(cells[k]); }); }
   function blank(t) { return t.header.map(function () { return ''; }); }
+  // 講者連結碼不在試算表 CSV 裡：放在記憶體，跟著列走（模擬「講者連結碼」欄）
+  var codeCol = tk.header.indexOf('講者連結碼');
+  if (codeCol < 0) { tk.header.push('講者連結碼'); tk.rows.forEach(function (r) { r.push(''); }); tk.idx = headerIndex(tk.header, TALK_COLS); }
+  // 假的待確認：window.__PENDING = [{ code, field, value }]，預覽時用來看審核畫面
+  var pend = [];
   function dataset() {
-    var talks = {};
+    var talks = {}, byCode = {};
+    pend.forEach(function (p) { if (p.status === '待確認') (byCode[p.code] = byCode[p.code] || []).push(p); });
     tk.rows.forEach(function (r, j) {
       var t = rowToTalk(r, tk.idx); if (!t.event_key) return;
       t.ref = { row: j + 2, snap: snap(tk, r) }; t.placeholder = hole(t);
+      t.pending = (t.link_code && byCode[t.link_code]) || [];
       (talks[t.event_key] = talks[t.event_key] || []).push(t);
     });
     var events = [];
@@ -27,9 +34,18 @@
     return o;
   }
 
+  (window.__PENDING_SEED || []).forEach(function (seed, i) {
+    var j = tk.rows.findIndex(function (r) { return r[tk.idx.event_key].indexOf(seed.event) === 0 && rowToTalk(r, tk.idx).title.indexOf(seed.title) === 0; });
+    if (j < 0) return;
+    var code = 'a'.repeat(31) + i, cur = rowToTalk(tk.rows[j], tk.idx);
+    tk.rows[j][tk.idx.link_code] = code;
+    talkDiff(cur, Object.assign(talkNorm(cur), seed.change)).forEach(function (d, k) {
+      pend.push({ row: 100 + i * 10 + k, code: code, time: '2026-12-01 14:03', field: d.field, label: d.label, oldText: d.oldText, newText: d.newText, value: d.value, status: '待確認' });
+    });
+  });
   var api = {
     api_bootstrap: function () {
-      return fresh({ user: 'preview@example.org', sheetUrl: '#', options: { series: SERIES, status: EVENT_STATUS, formats: FORMATS, licenses: LICENSES } });
+      return fresh({ user: 'preview@example.org', sheetUrl: '#', speakerUrl: 'https://script.google.com/macros/s/PREVIEW/exec', options: { series: SERIES, status: EVENT_STATUS, formats: FORMATS, licenses: LICENSES } });
     },
     api_refresh: function () { return fresh(); },
     // 跟 Code.js 的 api_saveEventAll 同一套規則：先全部比對，再依位子寫回
@@ -53,6 +69,7 @@
         var at = slots.length ? slots[slots.length - 1] - 1 : tk.rows.length;
         rows.slice(slots.length).forEach(function (c, k) { var r = blank(tk); put(tk, r, c); tk.rows.splice(at + k, 0, r); });
       } else slots.slice(rows.length).sort(function (a, b) { return b - a; }).forEach(function (r) { tk.rows.splice(r - 2, 1); });
+      (p.decisions || []).forEach(function (d) { var x = pend.filter(function (q) { return q.row === d.row && q.code === d.code && q.field === d.field && q.status === '待確認'; })[0]; if (x) x.status = d.taken ? '已採用' : '不採用'; });
       return fresh({ key: key });
     },
     api_deleteEvent: function (p) {
@@ -62,6 +79,12 @@
       ev.rows.splice(p.eventRef.row - 2, 1);
       return fresh();
     },
+    api_linkCreate: function (ref) {
+      var r = check(tk, ref), c = tk.idx.link_code;
+      if (!r[c]) r[c] = Array.from({ length: 32 }, function () { return '0123456789abcdef'[Math.floor(Math.random() * 16)]; }).join('');
+      return fresh({ code: r[c] });
+    },
+    api_linkRevoke: function (ref) { check(tk, ref)[tk.idx.link_code] = ''; return fresh(); },
     api_rebuildRundown: function () { return { ms: 0 }; },
   };
 

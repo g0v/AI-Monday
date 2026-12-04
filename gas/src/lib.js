@@ -15,8 +15,57 @@ var EVENT_COLS = {
 var TALK_COLS = {
   event_key: '場次', speakers: '講者', affiliations: '講者單位', speaker_urls: '講者網址',
   title: '講題', description: '簡介', duration_min: '時間長度', slides_url: '簡報',
-  video: '影片', keywords: '關鍵字', license: '影像授權',
+  video: '影片', keywords: '關鍵字', license: '影像授權', link_code: '講者連結碼',
 };
+
+// ---------- 講者自助修改 ----------
+// 講者頁只把修改寫進這張分頁；揪松團在編輯器逐欄採用、按儲存，才寫進「講題」表
+var PENDING_SHEET = '講者修改（待確認）';
+var PENDING_HEADER = ['送出時間', '講者連結碼', '場次', '講題', '欄位', '原本', '改成', '資料', '狀態', '處理的人', '處理時間'];
+var PENDING_STATUS = { open: '待確認', taken: '已採用', rejected: '不採用', superseded: '被新的取代' };
+// 講者能改的欄位（講題的全部欄位），照表單上的順序
+var TALK_FIELDS = [
+  ['title', '講題'], ['description', '簡介'], ['speakers', '講者'], ['duration_min', '時間長度'],
+  ['slides_url', '簡報'], ['video', '影片'], ['license', '錄影授權'], ['keywords', '關鍵字'],
+];
+var LINK_DAYS = 30; // 講座結束後幾天，連結自動失效
+
+// 一個欄位的值 → 給人看的字
+function fieldText(field, v) {
+  if (field === 'speakers') return (v || []).filter(function (s) { return trimStr(s.name); }).map(function (s) {
+    return trimStr(s.name) + (trimStr(s.affiliation) ? '（' + trimStr(s.affiliation) + '）' : '') + (trimStr(s.url) ? ' ' + trimStr(s.url) : '');
+  }).join('、');
+  if (field === 'keywords') return (v || []).join('、');
+  return trimStr(v == null ? '' : String(v));
+}
+// 講題資料正規化成可比較的形式（講者去掉空的、關鍵字成陣列）
+function talkNorm(t) {
+  return {
+    title: trimStr(t.title), description: trimStr(t.description),
+    speakers: (t.speakers || []).map(function (s) { return { name: trimStr(s.name), affiliation: trimStr(s.affiliation), url: trimStr(s.url) }; })
+      .filter(function (s) { return s.name || s.affiliation || s.url; }),
+    duration_min: t.duration_min === '' || t.duration_min == null ? '' : String(t.duration_min).trim(),
+    slides_url: trimStr(t.slides_url), video: t.license === '無錄影' ? '' : trimStr(t.video), license: t.license || '',
+    keywords: Array.isArray(t.keywords) ? t.keywords.map(trimStr).filter(Boolean) : String(t.keywords || '').split(/[、,，]/).map(trimStr).filter(Boolean),
+  };
+}
+// 講者送來的 vs 目前的：有變的欄位，一欄一筆
+function talkDiff(before, after) {
+  var a = talkNorm(before), b = talkNorm(after), out = [];
+  TALK_FIELDS.forEach(function (f) {
+    var k = f[0];
+    if (JSON.stringify(a[k]) === JSON.stringify(b[k])) return;
+    out.push({ field: k, label: f[1], oldText: fieldText(k, a[k]), newText: fieldText(k, b[k]), value: b[k] });
+  });
+  return out;
+}
+// 連結還能不能用：講座日期過了 LINK_DAYS 天就失效。today 是 'YYYY-MM-DD'（台北時間）
+function linkExpiry(eventDate) {
+  var p = eventDate.split('-').map(Number);
+  var d = new Date(Date.UTC(p[0], p[1] - 1, p[2] + LINK_DAYS));
+  return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate());
+}
+function linkAlive(eventDate, today) { return !!eventDate && today <= linkExpiry(eventDate); }
 
 var SERIES = ['AI Monday', 'g0v 國會松', 'COSCUP'];
 var SERIES_SLUG = { 'AI Monday': 'ai-monday', 'g0v 國會松': 'congressthon', COSCUP: 'coscup' };
@@ -144,6 +193,7 @@ function rowToTalk(row, idx) {
     slides_url: r.slides_url, video: video,
     keywords: r.keywords ? r.keywords.split(/[、,，]/).map(trimStr).filter(Boolean) : [],
     license: license,
+    link_code: r.link_code || '',
   };
 }
 
@@ -181,6 +231,8 @@ function talkToCells(t, eventKeyValue) {
     video: t.license === '無錄影' ? '' : trimStr(t.video),
     keywords: (t.keywords || []).map(trimStr).filter(Boolean).join('、'),
     license: t.license || '',
+    // 講者連結碼跟著講題走：拖拉換順序時整列內容換位子，碼也要一起換，連結才不會對到別人
+    link_code: t.link_code || '',
   };
 }
 
@@ -303,6 +355,7 @@ if (typeof module !== 'undefined') {
     isoDate: isoDate, eventKey: eventKey, dateText: dateText, eventId: eventId, normTime: normTime, weekday: weekday,
     headerIndex: headerIndex, missingCols: missingCols, rowToEvent: rowToEvent, rowToTalk: rowToTalk,
     eventToCells: eventToCells, talkToCells: talkToCells, parsePromotions: parsePromotions, formatPromotions: formatPromotions,
-    validateEvent: validateEvent, validateTalk: validateTalk, talkIsEmpty: talkIsEmpty, buildRundown: buildRundown, RUNDOWN_HEADER: RUNDOWN_HEADER,
+    validateEvent: validateEvent, validateTalk: validateTalk, talkIsEmpty: talkIsEmpty,
+    talkDiff: talkDiff, talkNorm: talkNorm, fieldText: fieldText, linkExpiry: linkExpiry, linkAlive: linkAlive, TALK_FIELDS: TALK_FIELDS, buildRundown: buildRundown, RUNDOWN_HEADER: RUNDOWN_HEADER,
   };
 }

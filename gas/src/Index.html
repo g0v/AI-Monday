@@ -220,6 +220,22 @@
   input[type=date], input[type=time] { -webkit-appearance: none; appearance: none; min-width: 0; display: block; }
   input::-webkit-date-and-time-value { text-align: left; min-height: 1.5em; }
   .two > .field { min-width: 0; }
+  .review { background: var(--mark); border-radius: var(--r-md); padding: 10px 12px; margin: 12px 0 16px; display: grid; gap: 10px; }
+  .rv-head { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 14px; }
+  .rv-time { font-weight: 400; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .rv-item { background: var(--surface); border-radius: var(--r-sm); padding: 8px 10px; display: grid; gap: 4px; }
+  .rv-item.done { opacity: .75; }
+  .rv-label { font-size: 13px; font-weight: 600; }
+  .rv-was { font-size: 13px; color: var(--muted); text-decoration: line-through; overflow-wrap: anywhere; }
+  .rv-now { font-size: 13px; background: var(--mark); border-radius: 4px; padding: 2px 6px; overflow-wrap: anywhere; white-space: pre-line; }
+  .rv-warn { font-size: 12px; color: var(--danger); }
+  .rv-acts { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .rv-btn { min-height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); font-size: 13px; }
+  .rv-btn.yes { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .rv-btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+  .rv-state { font-size: 12.5px; color: var(--muted); }
+  .sp-badge { background: var(--mark); }
+  .link-url { font-size: 12.5px; margin-bottom: 8px; }
   .sp-list { display: grid; gap: 8px; }
   .sprow { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
   .sprow-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 2px; padding: 2px 4px; min-height: 56px; }
@@ -305,6 +321,7 @@
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   var WD = '日一二三四五六';
   function md(iso) { var p = iso.split('-').map(Number); return p[1] + '/' + p[2] + '（' + WD[new Date(Date.UTC(p[0], p[1] - 1, p[2])).getUTCDay()] + '）'; }
+  function mdShort(iso) { var p = iso.split('-').map(Number); return p[1] + '/' + p[2]; }
   function today() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
   function chipClass(s) { return s === '已完成' ? 'chip done' : s === '停辦' ? 'chip off' : 'chip'; }
   var toastTimer;
@@ -331,14 +348,18 @@
   }
   function talkFields(t) {
     return { title: t.title, speakers: t.speakers.length ? t.speakers.map(function (s) { return { name: s.name, affiliation: s.affiliation || '', url: s.url || '' }; }) : [{ name: '', affiliation: '', url: '' }],
-      description: t.description, duration_min: t.duration_min, slides_url: t.slides_url, video: t.video, keywords: t.keywords.join('、'), license: t.license };
+      description: t.description, duration_min: t.duration_min, slides_url: t.slides_url, video: t.video, keywords: t.keywords.join('、'), license: t.license,
+      // 一定要帶著：存檔時整列寫回去，少了它就會把講者連結碼清掉、連結全部失效
+      link_code: t.link_code || '' };
   }
   function blankEvent() {
     // 新場次預設沿用最近一場 AI Monday 的時間與形式：每個月的設定幾乎都一樣
     var last = state.data.events.filter(function (e) { return e.series === 'AI Monday' && e.start_time; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; })[0] || {};
     return { date: '', series: 'AI Monday', theme: '', status: '邀約中', start_time: last.start_time || '20:00', end_time: last.end_time || '21:30', format: last.format || '線上', venue: '', meeting_url: '', notes_url: '', promotions: [], sponsor: '', memo: '' };
   }
-  function blankTalk() { return { title: '', speakers: [{ name: '', affiliation: '', url: '' }], description: '', duration_min: '', slides_url: '', video: '', keywords: '', license: '' }; }
+  function blankTalk() { return { title: '', speakers: [{ name: '', affiliation: '', url: '' }], description: '', duration_min: '', slides_url: '', video: '', keywords: '', license: '', link_code: '' }; }
+  // 比較講題有沒有改：不看講者連結碼（產生、停用連結不算修改，也不用存檔）
+  function cmpTalk(d) { var p = talkPayload(d); delete p.link_code; return JSON.stringify(p); }
   // 送給伺服器的講題（關鍵字拆成陣列、空的講者拿掉）
   function talkPayload(d) {
     return Object.assign({}, d, {
@@ -351,7 +372,8 @@
     var all = key ? (state.data.talks[key] || []) : [];
     var m = {
       isNew: !e, eventRef: e ? e.ref : null, event: e ? eventFields(e) : blankEvent(), eventOpen: !e,
-      talks: all.map(function (t) { return { uid: ++uidSeq, ref: t.ref, data: talkFields(t), open: false, deleted: false }; }),
+      talks: all.map(function (t) { return { uid: ++uidSeq, ref: t.ref, data: talkFields(t), open: false, deleted: false, pending: t.pending || [] }; }),
+      decisions: {}, // 講者修改的決定：{ 待確認表的列號: { taken, code, field, prev } }，按儲存才記進試算表
       knownRefs: all.map(function (t) { return t.ref; }),
       errs: null,
     };
@@ -360,7 +382,7 @@
   }
   function snapshot(m) {
     var talks = {};
-    m.talks.forEach(function (t) { talks[t.uid] = JSON.stringify(talkPayload(t.data)); });
+    m.talks.forEach(function (t) { talks[t.uid] = cmpTalk(t.data); });
     return { event: JSON.stringify(m.event), talks: talks, order: m.talks.map(function (t) { return t.uid; }).join(',') };
   }
   // 有幾處修改：場次資訊算一處，每個新增／修改／刪除的講題各算一處，順序變了算一處
@@ -371,13 +393,16 @@
     m.talks.forEach(function (t) {
       if (!t.ref) { if (!t.deleted && !talkIsEmpty(talkPayload(t.data))) n++; return; }
       if (t.deleted) { n++; del++; return; }
-      if (JSON.stringify(talkPayload(t.data)) !== m.orig.talks[t.uid]) n++;
+      // 對講者修改做了決定（就算是「不採用」）也算一處：要按儲存才會記下來
+      if (cmpTalk(t.data) !== m.orig.talks[t.uid] || hasDecision(m, t)) n++;
     });
     var order = m.talks.filter(function (t) { return t.ref && !t.deleted; }).map(function (t) { return t.uid; }).join(',');
     var origOrder = m.orig.order.split(',').filter(function (u) { return m.talks.some(function (t) { return String(t.uid) === u && !t.deleted; }); }).join(',');
     if (order !== origOrder) n++;
     return { n: n, del: del };
   }
+  function hasDecision(m, t) { return (t.pending || []).some(function (p) { return m.decisions[p.row]; }); }
+  function openPending(m, t) { return (t.pending || []).filter(function (p) { return !m.decisions[p.row]; }); }
   function dirty() { var m = state.model; return !!m && (m.isNew ? true : changes(m).n > 0); }
 
   // ---------- 導覽 ----------
@@ -455,11 +480,13 @@
   // ---------- 列表 ----------
   function eventCard(e, hits) {
     var n = talksOf(e.key).length;
+    var waiting = talksOf(e.key).reduce(function (a, t) { return a + (t.pending || []).length; }, 0);
     var hitLines = (hits || []).slice(0, 3).map(function (t) { return '<div class="hit">・' + hl(t.title || '（還沒有講題）', state.q) + (t.speakers.length ? '（' + hl(speakerText(t.speakers), state.q) + '）' : '') + '</div>'; }).join('');
     return '<button class="card" data-act="open" data-key="' + esc(e.key) + '" aria-current="' + (wide.matches && state.sel === e.key && !!state.mode) + '">' +
       '<div class="row1"><span class="date">' + md(e.date) + '</span><span class="series">' + esc(e.series) + '</span><span class="' + chipClass(e.status) + '">' + esc(e.status || '未填狀態') + '</span></div>' +
       (e.theme ? '<div class="theme">' + (state.q ? hl(e.theme, state.q) : esc(e.theme)) + '</div>' : '') +
-      '<div class="meta">' + (e.start_time ? esc(e.start_time) + '・' : '') + (n ? n + ' 個講題' : '還沒有講題') + '</div>' + hitLines + '</button>';
+      '<div class="meta">' + (e.start_time ? esc(e.start_time) + '・' : '') + (n ? n + ' 個講題' : '還沒有講題') + '</div>' +
+      (waiting ? '<div style="margin-top:4px"><span class="badge sp-badge" style="margin-left:0">講者修改 ' + waiting + '</span></div>' : '') + hitLines + '</button>';
   }
   function byYear(items) {
     var html = '', year = null;
@@ -595,7 +622,8 @@
     var p = talkPayload(d), empty = talkIsEmpty(p);
     var title = d.title || (empty ? '（預留空位）' : '（還沒有講題）');
     var meta = empty ? '網站上顯示為「待邀約」' : [speakerText(d.speakers) || '還沒有講者', d.duration_min ? d.duration_min + ' 分鐘' : '', d.video ? '有錄影' : ''].filter(Boolean).join('・');
-    var state1 = !t.ref ? '新的' : t.deleted ? '' : JSON.stringify(p) !== m.orig.talks[t.uid] ? '已修改' : '';
+    var state1 = !t.ref ? '新的' : t.deleted ? '' : (cmpTalk(d) !== m.orig.talks[t.uid] || hasDecision(m, t)) ? '已修改' : '';
+    var waiting = t.deleted ? 0 : openPending(m, t).length;
     var order = canDrag
       ? '<button class="handle" aria-label="拖拉調整順序"' + (m.talks.length > 1 && !state.busy ? '' : ' disabled') + '>' + I.grip + '</button>'
       : '<span class="updown"><button class="tool" data-act="up" data-i="' + i + '" aria-label="往上移"' + (i ? '' : ' disabled') + '>' + I.up + '</button><button class="tool" data-act="down" data-i="' + i + '" aria-label="往下移"' + (i < m.talks.length - 1 ? '' : ' disabled') + '>' + I.down + '</button></span>';
@@ -617,10 +645,71 @@
         '<span class="head-tools">' + (state1 ? '<span class="badge">' + state1 + '</span>' : '') + '<button class="remove" data-act="remove-talk" data-t="' + t.uid + '">' + delLabel + '</button>' + right + '</span></div>') +
         tabsHtml(t.uid, 't', t.tab || 'basic', talkFilled(d), errs) + '</div>'
       : swipe('<div class="block-head"' + swiped + '>' + order +
-        '<button class="summary" data-act="toggle-talk" data-t="' + t.uid + '"' + (t.deleted ? ' disabled' : '') + '><div class="t">' + esc(title) + (state1 ? '<span class="badge">' + state1 + '</span>' : '') + (t.deleted ? '<span class="badge">儲存時刪除</span>' : '') + '</div>' +
+        '<button class="summary" data-act="toggle-talk" data-t="' + t.uid + '"' + (t.deleted ? ' disabled' : '') + '><div class="t">' + esc(title) + (state1 ? '<span class="badge">' + state1 + '</span>' : '') + (waiting ? '<span class="badge sp-badge">講者修改 ' + waiting + '</span>' : '') + (t.deleted ? '<span class="badge">儲存時刪除</span>' : '') + '</div>' +
         '<div class="meta">' + esc(meta) + '</div></button>' + right + '</div>');
-    var body = opened ? '<div class="block-body">' + errList(errs) + talkFieldsHtml(t) + '</div>' : '';
+    var body = opened ? '<div class="block-body">' + errList(errs) + reviewHtml(t) + talkFieldsHtml(t) + '</div>' : '';
     return '<div class="block' + (errs && errs.length ? ' bad' : '') + (t.deleted ? ' deleted' : '') + '" id="b-' + t.uid + '" data-uid="' + t.uid + '">' + head + body + '</div>';
+  }
+
+  // ---------- 講者送來的修改 ----------
+  // 原本的劃掉、改成的標黃；採用就像自己改的一樣（還能再修），按儲存才寫進正式資料、也才記下決定
+  function reviewHtml(t) {
+    var m = state.model, list = t.pending || [];
+    if (!list.length) return '';
+    var orig = talkNorm(talkPayload(origData(t)));
+    var items = list.map(function (p) {
+      var dec = m.decisions[p.row];
+      var changedSince = fieldText(p.field, orig[p.field]) !== p.oldText; // 講者送出之後，這一欄又被改過
+      var acts = dec
+        ? '<span class="rv-state">' + (dec.taken ? '已採用・儲存後生效' : '不採用・儲存後記下') + '</span><button type="button" class="rv-btn" data-act="rv-undo" data-t="' + t.uid + '" data-r="' + p.row + '">復原</button>'
+        : '<button type="button" class="rv-btn yes" data-act="rv-take" data-t="' + t.uid + '" data-r="' + p.row + '">採用</button><button type="button" class="rv-btn" data-act="rv-reject" data-t="' + t.uid + '" data-r="' + p.row + '">不採用</button>';
+      return '<div class="rv-item' + (dec ? ' done' : '') + '"><div class="rv-label">' + esc(p.label) + '</div>' +
+        '<div class="rv-was">' + esc(p.oldText || '（空白）') + '</div><div class="rv-now">' + esc(p.newText || '（空白）') + '</div>' +
+        (changedSince && !dec ? '<div class="rv-warn">講者送出之後，這一欄又被改過，採用會蓋掉那次修改</div>' : '') +
+        '<div class="rv-acts">' + acts + '</div></div>';
+    }).join('');
+    var left = openPending(m, t).length;
+    return '<div class="review"><div class="rv-head"><span>講者送來的修改</span><span class="rv-time">講者連結・' + esc(list[0].time) + '</span></div>' + items +
+      (left > 1 ? '<div class="rv-acts" style="justify-content:flex-end"><button type="button" class="rv-btn" data-act="rv-all" data-t="' + t.uid + '">全部採用</button></div>' : '') + '</div>';
+  }
+  // 這個講題開頁時的樣子（用來判斷講者送出後有沒有人又改過）
+  function origData(t) {
+    var src = ((state.data.talks[state.sel] || []).filter(function (x) { return x.ref && t.ref && x.ref.row === t.ref.row; })[0]);
+    return src ? talkFields(src) : t.data;
+  }
+  // 把講者送來的值套進表單
+  function applyValue(t, field, value) {
+    var d = t.data;
+    if (field === 'speakers') d.speakers = (value || []).map(function (s) { return { name: s.name || '', affiliation: s.affiliation || '', url: s.url || '' }; });
+    else if (field === 'keywords') d.keywords = (value || []).join('、');
+    else d[field] = value == null ? '' : String(value);
+    if (field === 'speakers' && !d.speakers.length) d.speakers = [{ name: '', affiliation: '', url: '' }];
+  }
+  function snapshotField(t, field) { return JSON.parse(JSON.stringify(t.data[field])); }
+
+  // ---------- 講者連結 ----------
+  function linkHtml(t) {
+    if (!state.boot.speakerUrl) return '';
+    var e = state.model.event, exp = validDateLike(e.date) ? linkExpiry(e.date) : '';
+    var alive = exp && today() <= exp, code = t.data.link_code, body;
+    if (!t.ref) body = '<div class="hint">先儲存這個講題，才能產生講者連結</div>';
+    else if (!code) body = '<button type="button" class="rv-btn yes" data-act="link-create" data-t="' + t.uid + '">產生講者連結</button>' +
+      '<div class="hint">寄給講者後，他不用登入就能修改這個講題；修改會先送到這裡等你確認。</div>';
+    else body = '<input type="text" class="link-url" readonly value="' + esc(state.boot.speakerUrl + '?k=' + code) + '" aria-label="講者連結" data-copy="' + t.uid + '">' +
+      '<div class="rv-acts"><button type="button" class="rv-btn yes" data-act="link-copy" data-t="' + t.uid + '">複製連結</button>' +
+      '<button type="button" class="rv-btn' + (t.revokeArmed ? ' danger' : '') + '" data-act="link-revoke" data-t="' + t.uid + '">' + (t.revokeArmed ? '確定停用？再按一次' : '停用') + '</button></div>' +
+      '<div class="hint">' + (alive ? '講座結束 30 天後自動失效（' + esc(mdShort(exp)) + '）' : '已經過期（' + esc(mdShort(exp)) + '），講者打不開了') + '</div>';
+    return '<div class="field"><span class="label">講者連結</span>' + body + '</div>';
+  }
+
+  // 複製連結：剪貼簿 API 在 GAS 的 iframe 裡可能被擋，就退回選取文字＋execCommand
+  function copyLink(t) {
+    var input = app.querySelector('[data-copy="' + t.uid + '"]'), text = input ? input.value : '';
+    function fallback() {
+      try { input.focus(); input.select(); var ok = document.execCommand('copy'); toast(ok ? '已複製講者連結' : '請手動選取連結複製'); } catch (e) { toast('請手動選取連結複製'); }
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { toast('已複製講者連結'); }, fallback);
+    else fallback();
   }
 
   // ---------- 欄位 ----------
@@ -696,7 +785,7 @@
         text(u, 'slides_url', '簡報', f.slides_url, { type: 'url', inputmode: 'url', placeholder: 'https://' }) +
         '<div class="field"><span class="label">錄影授權</span>' + chips(u, 'license', o.licenses, f.license) + '</div>' +
         (f.license === '無錄影' ? '' : text(u, 'video', '影片', f.video, { type: 'url', inputmode: 'url', placeholder: 'YouTube 網址，可以帶時間點' })) +
-        text(u, 'keywords', '關鍵字', f.keywords, { placeholder: '用頓號分隔，例如：地端模型、醫療' });
+        text(u, 'keywords', '關鍵字', f.keywords, { placeholder: '用頓號分隔，例如：地端模型、醫療' }) + linkHtml(t);
   }
 
   // ---------- 重畫 ----------
@@ -822,7 +911,9 @@
     // 有錯的卡片都標紅框，先打開第一張
     if (first != null) { m.errs = errs; state.errors = null; openOnly(first); return; }
     m.errs = null; state.busy = true; state.errors = null; render();
-    call('api_saveEventAll', { event: m.event, eventRef: m.eventRef, talks: live.map(function (t) { return talkPayload(t.data); }), knownRefs: m.knownRefs }).then(function (r) {
+    var decisions = [];
+    m.talks.forEach(function (t) { (t.pending || []).forEach(function (p) { var d = m.decisions[p.row]; if (d) decisions.push({ row: p.row, code: d.code, field: p.field, taken: d.taken }); }); });
+    call('api_saveEventAll', { event: m.event, eventRef: m.eventRef, talks: live.map(function (t) { return talkPayload(t.data); }), knownRefs: m.knownRefs, decisions: decisions }).then(function (r) {
       state.busy = false; state.data = r.data; toast(m.isNew ? '已建立' : '已儲存'); rebuildLater();
       openEvent(r.key, m.isNew);
     }).catch(function (e) {
@@ -931,6 +1022,34 @@
         }).catch(function (e) { var msg = errMsg(e); state.busy = false; state.stale = /^STALE:/.test(msg); state.errors = msg.replace(/^STALE:/, ''); render(); });
         break;
       }
+      case 'rv-take': case 'rv-reject': case 'rv-all': {
+        var targets = act === 'rv-all' ? openPending(state.model, t) : (t.pending || []).filter(function (p) { return String(p.row) === b.dataset.r; });
+        targets.forEach(function (p) {
+          var dec = { taken: act !== 'rv-reject', code: t.data.link_code, field: p.field, prev: snapshotField(t, p.field) };
+          if (dec.taken) applyValue(t, p.field, p.value);
+          state.model.decisions[p.row] = dec;
+        });
+        render(); break;
+      }
+      case 'rv-undo': {
+        var dec2 = state.model.decisions[b.dataset.r], p2 = (t.pending || []).filter(function (p) { return String(p.row) === b.dataset.r; })[0];
+        if (dec2 && dec2.taken && p2) t.data[p2.field] = dec2.prev; // 採用前是什麼就還原成什麼
+        delete state.model.decisions[b.dataset.r]; render(); break;
+      }
+      case 'link-create':
+        state.busy = true; render();
+        call('api_linkCreate', t.ref).then(function (r) {
+          state.busy = false; state.data = r.data; t.data.link_code = r.code; toast('已產生講者連結'); render();
+        }).catch(function (e) { state.busy = false; state.errors = errMsg(e).replace(/^STALE:/, ''); render(); });
+        break;
+      case 'link-copy': copyLink(t); break;
+      case 'link-revoke':
+        if (!t.revokeArmed) { t.revokeArmed = true; render(); break; }
+        t.revokeArmed = false; state.busy = true; render();
+        call('api_linkRevoke', t.ref).then(function (r) {
+          state.busy = false; state.data = r.data; t.data.link_code = ''; toast('已停用，講者打不開這條連結了'); render();
+        }).catch(function (e) { state.busy = false; state.errors = errMsg(e).replace(/^STALE:/, ''); render(); });
+        break;
       case 'tab-card': if (b.dataset.s === 'e') state.model.eventTab = b.dataset.v; else talkByUid(b.dataset.s).tab = b.dataset.v; render(); break;
       case 'site-missing': toast('網站上還沒有這一場，網站每天早上更新'); break;
       case 'toggle-talk': if (t && !t.deleted) openOnly(t.open ? null : t.uid); break;

@@ -26,6 +26,7 @@ const src = (f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8');
 // Index.html 裡的 GAS scriptlet 換成本機的東西：lib.js、試算表資料、假後端
 const inject = `<script>${src('../src/lib.js')}</script>
 <script>window.__SHEETS=${JSON.stringify({ events, talks }).replace(/</g, '\\u003c')};</script>
+<script>window.__PENDING_SEED=${JSON.stringify(JSON.parse(process.env.AIMONDAY_PENDING || '[]'))};</script>
 <script>${src('./mock.js')}</script>`;
 // 正式環境的 viewport 由 Code.js 的 addMetaTag 加上，Index.html 本身沒有，預覽要自己補
 const html = src('../src/Index.html')

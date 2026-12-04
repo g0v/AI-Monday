@@ -69,8 +69,9 @@ function computedCols_(formulas) {
 }
 
 // 一列在這張表認得的欄位的內容，用來比對「有沒有人動過」
+// 講者連結碼不算：產生或停用連結不應該讓正在編輯的人存檔時被判成「被別人改過」
 function snap_(t, row) {
-  return Object.keys(t.idx).filter(function (k) { return t.idx[k] >= 0; })
+  return Object.keys(t.idx).filter(function (k) { return t.idx[k] >= 0 && k !== 'link_code'; })
     .map(function (k) { return String(row[t.idx[k]]); }).join('␞');
 }
 // 只有代號、其他全空的列：試算表裡預留的空位
@@ -148,12 +149,13 @@ function lastDataRow_(t) {
 
 // 全部場次與講題。量很小（一年十幾場），整包給前端，切換場次就不用再問伺服器
 function dataset_(ev, tk) {
-  var talks = {};
+  var talks = {}, pending = pending_();
   tk.rows.forEach(function (r, j) {
     var t = rowToTalk(r, tk.idx);
     if (!t.event_key) return;
     t.ref = { row: j + 2, snap: snap_(tk, r) };
     t.placeholder = isHole_(t);
+    t.pending = (t.link_code && pending[t.link_code]) || [];
     (talks[t.event_key] = talks[t.event_key] || []).push(t);
   });
   var events = [];
@@ -192,6 +194,8 @@ function api_bootstrap() {
   var out = fresh_(start, {
     user: Session.getActiveUser().getEmail(),
     sheetUrl: book_().getUrl(),
+    // 講者頁的網址（另一個 Apps Script 專案），寫在 Config.js；沒設就不顯示講者連結
+    speakerUrl: typeof SPEAKER_URL !== 'undefined' ? SPEAKER_URL : '',
   });
   var series = SERIES.slice();
   out.data.events.forEach(function (e) { if (e.series && series.indexOf(e.series) < 0) series.push(e.series); });
@@ -200,6 +204,82 @@ function api_bootstrap() {
 }
 
 function api_refresh() { return fresh_(Date.now()); }
+
+// ---------- 講者自助修改 ----------
+
+// 「講者修改（待確認）」裡還沒處理的，依連結碼分組。分頁不存在就是還沒有人送過
+function pending_() {
+  var sh = book_().getSheetByName(PENDING_SHEET);
+  if (!sh || sh.getLastRow() < 2) return {};
+  var rows = sh.getRange(1, 1, sh.getLastRow(), PENDING_HEADER.length).getDisplayValues();
+  var h = rows[0], col = {};
+  PENDING_HEADER.forEach(function (name) { col[name] = h.indexOf(name); });
+  var out = {}, labels = {};
+  TALK_FIELDS.forEach(function (f) { labels[f[0]] = f[1]; });
+  rows.slice(1).forEach(function (r, i) {
+    if (r[col['狀態']] !== PENDING_STATUS.open) return;
+    var code = r[col['講者連結碼']], data = r[col['資料']], parsed;
+    try { parsed = JSON.parse(data); } catch (e) { return; }
+    (out[code] = out[code] || []).push({
+      row: i + 2, time: r[col['送出時間']], field: parsed.field, label: labels[parsed.field] || parsed.field,
+      oldText: r[col['原本']], newText: r[col['改成']], value: parsed.value,
+    });
+  });
+  return out;
+}
+
+// 講題表的「講者連結碼」欄：沒有就在最右邊加一欄（同步程式會略過不認識的欄位，網站不受影響）
+function linkCol_(tk) {
+  if (tk.idx.link_code >= 0) return tk.idx.link_code;
+  tk.sheet.getRange(1, tk.width + 1).setValue(TALK_COLS.link_code);
+  tk.idx.link_code = tk.width; tk.width += 1;
+  return tk.idx.link_code;
+}
+
+// 產生講者連結碼（已經有就沿用）。回傳 { code, data }
+function api_linkCreate(ref) {
+  var start = Date.now();
+  return withLock_(function () {
+    var tk = talks_();
+    var row = check_(tk, ref);
+    var c = linkCol_(tk);
+    var code = tk.idx.link_code >= 0 && row[c] ? String(row[c]) : '';
+    if (!code) {
+      code = Utilities.getUuid().replace(/-/g, ''); // 128 位元的隨機碼，猜不到
+      tk.sheet.getRange(ref.row, c + 1).setValue(code);
+    }
+    return fresh_(start, { code: code });
+  });
+}
+
+// 停用：清掉這個講題的連結碼。之後要再給講者，就產生一條新的
+function api_linkRevoke(ref) {
+  var start = Date.now();
+  return withLock_(function () {
+    var tk = talks_();
+    check_(tk, ref);
+    if (tk.idx.link_code >= 0) tk.sheet.getRange(ref.row, tk.idx.link_code + 1).clearContent();
+    return fresh_(start);
+  });
+}
+
+// 存檔時一起記下揪松團對講者修改的決定。只改還是「待確認」、而且碼和欄位都對得上的那幾列
+function applyDecisions_(decisions) {
+  if (!decisions || !decisions.length) return;
+  var sh = book_().getSheetByName(PENDING_SHEET);
+  if (!sh) return;
+  var h = sh.getRange(1, 1, 1, PENDING_HEADER.length).getValues()[0], col = {};
+  PENDING_HEADER.forEach(function (name) { col[name] = h.indexOf(name) + 1; });
+  var who = Session.getActiveUser().getEmail() || '（不明）', now = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd HH:mm');
+  decisions.forEach(function (d) {
+    var r = sh.getRange(d.row, 1, 1, PENDING_HEADER.length).getDisplayValues()[0];
+    var parsed; try { parsed = JSON.parse(r[col['資料'] - 1]); } catch (e) { return; }
+    if (r[col['狀態'] - 1] !== PENDING_STATUS.open || r[col['講者連結碼'] - 1] !== d.code || parsed.field !== d.field) return;
+    sh.getRange(d.row, col['狀態']).setValue(d.taken ? PENDING_STATUS.taken : PENDING_STATUS.rejected);
+    sh.getRange(d.row, col['處理的人']).setValue(who);
+    sh.getRange(d.row, col['處理時間']).setValue(now);
+  });
+}
 
 // ---------- 寫入 ----------
 
@@ -281,6 +361,7 @@ function api_saveEventAll(payload) {
     } else {
       slots.slice(rows.length).sort(function (a, b) { return b - a; }).forEach(function (r) { deleteRowSafe_(tk, r); });
     }
+    applyDecisions_(payload.decisions);
     return fresh_(start, { key: key });
   });
 }

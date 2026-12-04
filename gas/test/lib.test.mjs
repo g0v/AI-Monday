@@ -155,3 +155,31 @@ test('真實資料：每一列讀進來再寫回去，意思不變', { skip: !pr
   // 寫回去時字面會變的地方（正規化），印出來給人看，不算失敗
   if (changed.length) console.log(`字面會被正規化的格子 ${changed.length} 個：\n  ` + changed.join('\n  '));
 });
+
+test('講者送來的修改：只列出真的有變的欄位', () => {
+  const cur = { title: '舊講題', description: '舊簡介', speakers: [{ name: '林靜', affiliation: '', url: '' }], duration_min: '10', slides_url: '', video: '', license: '', keywords: ['AI'] };
+  assert.deepEqual(L.talkDiff(cur, { ...cur }), []);
+  // 講者那邊的關鍵字是字串、時間長度是數字，意思一樣就不算改
+  assert.deepEqual(L.talkDiff(cur, { ...cur, keywords: 'AI', duration_min: 10 }), []);
+  const d = L.talkDiff(cur, { ...cur, description: '新簡介', speakers: [{ name: '林靜', affiliation: '某協會', url: '' }, { name: '', affiliation: '', url: '' }] });
+  assert.deepEqual(d.map((x) => x.field), ['description', 'speakers']);
+  assert.equal(d[1].oldText, '林靜');
+  assert.equal(d[1].newText, '林靜（某協會）');
+  assert.deepEqual(d[1].value, [{ name: '林靜', affiliation: '某協會', url: '' }]);
+  // 選了無錄影，影片欄當作空的
+  assert.deepEqual(L.talkDiff({ ...cur, video: 'https://youtu.be/abcdefghijk' }, { ...cur, video: 'https://youtu.be/abcdefghijk', license: '無錄影' }).map((x) => x.field), ['video', 'license']);
+});
+
+test('講者連結：講座後 30 天失效', () => {
+  assert.equal(L.linkExpiry('2026-12-07'), '2027-01-06');
+  assert.equal(L.linkAlive('2026-12-07', '2027-01-06'), true);
+  assert.equal(L.linkAlive('2026-12-07', '2027-01-07'), false);
+  assert.equal(L.linkAlive('2027-02-01', '2026-12-05'), true); // 還沒辦的場次當然可以改
+  assert.equal(L.linkAlive('', '2026-12-05'), false);
+});
+
+test('講者連結碼跟著講題走（拖拉換位子時一起搬）', () => {
+  const cells = L.talkToCells({ speakers: [{ name: 'A' }], title: 't', keywords: [], link_code: 'abc' }, 'k');
+  assert.equal(cells.link_code, 'abc');
+  assert.equal(L.rowToTalk(asRow(cells, L.TALK_COLS), tIdx).link_code, 'abc');
+});
