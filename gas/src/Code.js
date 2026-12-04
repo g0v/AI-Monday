@@ -22,7 +22,8 @@ function doGet() {
 // ---------- 試算表存取 ----------
 
 function book_() {
-  var id = PropertiesService.getScriptProperties().getProperty('SHEET_ID');
+  // 先看指令碼屬性，再看 Config.js；都沒有就用指令碼附著的那份試算表
+  var id = PropertiesService.getScriptProperties().getProperty('SHEET_ID') || (typeof SHEET_ID !== 'undefined' && SHEET_ID);
   return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
 }
 
