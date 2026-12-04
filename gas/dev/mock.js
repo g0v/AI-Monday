@@ -28,30 +28,28 @@
       return fresh({ user: 'preview@example.org', sheetUrl: '#', options: { series: SERIES, status: EVENT_STATUS, formats: FORMATS, licenses: LICENSES } });
     },
     api_refresh: function () { return fresh(); },
-    api_saveEvent: function (data, ref) {
+    // 跟 Code.js 的 api_saveEventAll 同一套規則：先全部比對，再依位子寫回
+    api_saveEventAll: function (p) {
+      var data = p.event, ref = p.eventRef, talks = p.talks || [], known = p.knownRefs || [];
       var others = ev.rows.filter(function (r, i) { return !ref || i !== ref.row - 2; }).map(function (r) { return rowToEvent(r, ev.idx); });
-      var errs = validateEvent(data, others); if (errs.length) throw new Error(errs.join('\n'));
-      var cells = eventToCells(data), r;
-      if (ref) { r = check(ev, ref); var old = r[ev.idx.key]; put(ev, r, cells); tk.rows.forEach(function (x) { if (x[tk.idx.event_key] === old) x[tk.idx.event_key] = cells.key; }); }
-      else { r = blank(ev); put(ev, r, cells); ev.rows.push(r); ev.rows.sort(function (a, b) { return isoDate(a[ev.idx.date]) < isoDate(b[ev.idx.date]) ? -1 : 1; }); }
-      return fresh({ key: cells.key });
-    },
-    api_saveTalk: function (key, data, ref) {
-      var errs = validateTalk(data); if (errs.length) throw new Error(errs.join('\n'));
-      var cells = talkToCells(data, key);
-      if (ref) { put(tk, check(tk, ref), cells); return fresh(); }
-      var j = tk.rows.findIndex(function (r) { return r[tk.idx.event_key] === key && hole(rowToTalk(r, tk.idx)); });
-      if (j >= 0) { put(tk, tk.rows[j], cells); return fresh(); }
-      var last = -1; tk.rows.forEach(function (r, n) { if (r[tk.idx.event_key] === key) last = n; });
-      var r = blank(tk); put(tk, r, cells); tk.rows.splice(last < 0 ? tk.rows.length : last + 1, 0, r); return fresh();
-    },
-    api_deleteTalk: function (ref) { check(tk, ref); tk.rows.splice(ref.row - 2, 1); return fresh(); },
-    api_reorderTalks: function (key, refs) {
-      refs.forEach(function (ref) { check(tk, ref); });
-      var slots = refs.map(function (r) { return r.row; }).sort(function (a, b) { return a - b; });
-      var src = refs.map(function (r) { return tk.rows[r.row - 2].slice(); });
-      slots.forEach(function (row, i) { tk.rows[row - 2] = src[i]; });
-      return fresh();
+      var errs = validateEvent(data, others);
+      talks.forEach(function (t, i) { if (!talkIsEmpty(t)) validateTalk(t).forEach(function (m) { errs.push('第 ' + (i + 1) + ' 個講題：' + m); }); });
+      if (errs.length) throw new Error(errs.join('\n'));
+      var oldKey = ref ? check(ev, ref)[ev.idx.key] : null;
+      known.forEach(function (r) { if (check(tk, r)[tk.idx.event_key] !== oldKey) throw new Error('STALE:這場的講題在試算表裡被改過了。'); });
+      if (oldKey != null && tk.rows.filter(function (r) { return r[tk.idx.event_key] === oldKey; }).length !== known.length) throw new Error('STALE:這場的講題在試算表裡被新增或刪除了。');
+      var cells = eventToCells(data), key = cells.key;
+      if (ref) put(ev, ev.rows[ref.row - 2], cells);
+      else { var r = blank(ev); put(ev, r, cells); ev.rows.push(r); ev.rows.sort(function (a, b) { return isoDate(a[ev.idx.date]) < isoDate(b[ev.idx.date]) ? -1 : 1; }); }
+      var slots = known.map(function (r) { return r.row; }).sort(function (a, b) { return a - b; });
+      var rows = talks.map(function (t) { return talkToCells(t, key); });
+      var n = Math.min(slots.length, rows.length);
+      for (var i = 0; i < n; i++) put(tk, tk.rows[slots[i] - 2], rows[i]);
+      if (rows.length > slots.length) {
+        var at = slots.length ? slots[slots.length - 1] - 1 : tk.rows.length;
+        rows.slice(slots.length).forEach(function (c, k) { var r = blank(tk); put(tk, r, c); tk.rows.splice(at + k, 0, r); });
+      } else slots.slice(rows.length).sort(function (a, b) { return b - a; }).forEach(function (r) { tk.rows.splice(r - 2, 1); });
+      return fresh({ key: key });
     },
     api_rebuildRundown: function () { return { ms: 0 }; },
   };

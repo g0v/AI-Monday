@@ -229,6 +229,13 @@ function videoOk(s) {
   return !!m;
 }
 
+// 什麼都沒填的講題：試算表裡預留的空位（網站上顯示「待邀約」），不用檢查
+function talkIsEmpty(t) {
+  var sp = (t.speakers || []).filter(function (s) { return trimStr(s.name) || trimStr(s.affiliation) || trimStr(s.url); });
+  return !sp.length && !trimStr(t.title) && !trimStr(t.description) && (t.duration_min === '' || t.duration_min == null) &&
+    !trimStr(t.slides_url) && !trimStr(t.video) && !(t.keywords || []).length && !t.license;
+}
+
 function validateTalk(t) {
   var errs = [];
   var sp = (t.speakers || []).filter(function (s) { return trimStr(s.name); });
@@ -296,6 +303,6 @@ if (typeof module !== 'undefined') {
     isoDate: isoDate, eventKey: eventKey, dateText: dateText, eventId: eventId, normTime: normTime, weekday: weekday,
     headerIndex: headerIndex, missingCols: missingCols, rowToEvent: rowToEvent, rowToTalk: rowToTalk,
     eventToCells: eventToCells, talkToCells: talkToCells, parsePromotions: parsePromotions, formatPromotions: formatPromotions,
-    validateEvent: validateEvent, validateTalk: validateTalk, buildRundown: buildRundown, RUNDOWN_HEADER: RUNDOWN_HEADER,
+    validateEvent: validateEvent, validateTalk: validateTalk, talkIsEmpty: talkIsEmpty, buildRundown: buildRundown, RUNDOWN_HEADER: RUNDOWN_HEADER,
   };
 }

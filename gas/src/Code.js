@@ -11,7 +11,7 @@
 //
 // 速度：GAS 每次讀試算表都要來回一趟（約 50～150ms），所以
 //   - 一個請求裡每張表只整張讀一次，寫入用批次，範本列的格式一次讀整列
-//   - 每個寫入 API 都直接回傳最新的全部資料，前端不用再打第二次
+//   - 一場的場次與講題一次存（api_saveEventAll），回傳最新的全部資料，前端不用再打第二次
 //   - rundown 不在存檔的路上重建，前端存完再另外叫 api_rebuildRundown，不等它
 //   - 開頁時就把全部資料塞進 HTML（doGet），切換場次不用問伺服器
 
@@ -180,30 +180,48 @@ function api_refresh() { return fresh_(Date.now()); }
 
 // ---------- 寫入 ----------
 
-// ref 為 null＝新增。回傳 { key, data }
-function api_saveEvent(data, ref) {
+// 整場一起存：場次資訊＋這場所有講題（新順序），一次寫進試算表。
+// payload = { event, eventRef（新增時為 null）, talks: [講題資料，照上台順序], knownRefs: [開頁時這場的每一列講題] }
+//
+// 先在同一個鎖裡比對：場次那列、這場的每一列講題都沒被別人動過，而且這場的講題列數沒變，才開始寫。
+// 有一處對不上就整批不寫，不會存一半。
+// 寫法：這場原本佔的講題列（由上往下）是位子，依新順序填回去；多出來的插在最後一列後面，少的從下面刪掉
+function api_saveEventAll(payload) {
   var start = Date.now();
   return withLock_(function () {
-    var ev = events_();
+    var ev = events_(), tk = talks_();
+    var data = payload.event, ref = payload.eventRef, talks = payload.talks || [], known = payload.knownRefs || [];
+
     var others = ev.rows.map(function (r, i) { return { i: i, e: rowToEvent(r, ev.idx) }; })
       .filter(function (o) { return o.e.date && (!ref || o.i !== ref.row - 2); })
       .map(function (o) { return o.e; });
     var errs = validateEvent(data, others);
+    talks.forEach(function (t, i) {
+      if (!talkIsEmpty(t)) validateTalk(t).forEach(function (m) { errs.push('第 ' + (i + 1) + ' 個講題：' + m); });
+    });
     if (errs.length) throw new Error(errs.join('\n'));
-    var cells = eventToCells(data);
-    var oldKey = null, rowNum;
 
+    var oldKey = null, oldRow = null;
+    if (ref) { oldRow = check_(ev, ref); oldKey = String(oldRow[ev.idx.key]); }
+    known.forEach(function (r) {
+      var row = check_(tk, r);
+      if (String(row[tk.idx.event_key]) !== oldKey) throw new Error('STALE:這場的講題在試算表裡被改過了。請重新整理。');
+    });
+    if (oldKey != null) {
+      var count = tk.rows.filter(function (r) { return String(r[tk.idx.event_key]) === oldKey; }).length;
+      if (count !== known.length) throw new Error('STALE:這場的講題在試算表裡被新增或刪除了。請重新整理。');
+    }
+
+    // ---- 場次 ----
+    var cells = eventToCells(data), rowNum;
     if (ref) {
-      var row = check_(ev, ref);
-      oldKey = String(row[ev.idx.key]);
-      var old = rowToEvent(row, ev.idx);
+      var old = rowToEvent(oldRow, ev.idx);
       // 日期或系列沒變就不重寫代號與日期：保留試算表裡原本的寫法（公式、日期值或手打的字）
       if (old.date === data.date && old.series === data.series) delete cells.key;
       if (old.date === data.date) delete cells.date;
       rowNum = ref.row;
       writeRow_(ev, rowNum, cells, rowNum);
     } else {
-      // 插在日期順序對的位置
       var before = ev.rows.findIndex(function (r) { var d = isoDate(r[ev.idx.date]); return d && d > data.date; });
       var lastData = lastDataRow_(ev), tpl;
       if (before < 0) { ev.sheet.insertRowAfter(lastData); rowNum = lastData + 1; tpl = lastData >= 2 ? lastData : null; }
@@ -212,98 +230,39 @@ function api_saveEvent(data, ref) {
       writeRow_(ev, rowNum, cells, tpl);
     }
     SpreadsheetApp.flush();
-    var newKey = ev.sheet.getRange(rowNum, ev.idx.key + 1).getDisplayValue();
+    var key = ev.sheet.getRange(rowNum, ev.idx.key + 1).getDisplayValue();
 
-    // 代號變了（改了日期或系列），講題表裡指向舊代號的列要跟著改
-    if (oldKey && newKey !== oldKey) {
-      var tk = talks_();
-      tk.rows.forEach(function (r, j) {
-        if (String(r[tk.idx.event_key]) === oldKey) tk.sheet.getRange(j + 2, tk.idx.event_key + 1).setValue(newKey);
-      });
-    }
-    return fresh_(start, { key: newKey });
-  });
-}
-
-// 新增講題：同一場有預留的空列就先填它；沒有就插在這場最後一個講題後面
-function api_saveTalk(eventKey, data, ref) {
-  var start = Date.now();
-  return withLock_(function () {
-    var errs = validateTalk(data);
-    if (errs.length) throw new Error(errs.join('\n'));
-    var tk = talks_();
-    var cells = talkToCells(data, eventKey);
-    if (ref) {
-      var row = check_(tk, ref);
-      if (String(row[tk.idx.event_key]) !== eventKey) throw new Error('STALE:這個講題已經不屬於這一場了。請重新整理。');
-      delete cells.event_key;
-      writeRow_(tk, ref.row, cells, ref.row);
-    } else {
-      var ev = events_();
-      if (!ev.rows.some(function (r) { return String(r[ev.idx.key]) === eventKey; })) throw new Error('找不到場次「' + eventKey + '」。');
-      var mine = [];
-      tk.rows.forEach(function (r, j) { if (String(r[tk.idx.event_key]) === eventKey) mine.push(j); });
-      var hole = mine.filter(function (j) { return isHole_(rowToTalk(tk.rows[j], tk.idx)); })[0];
-      if (hole != null) {
-        delete cells.event_key;
-        writeRow_(tk, hole + 2, cells, hole + 2);
-      } else {
-        var after = mine.length ? mine[mine.length - 1] + 2 : talkInsertPoint_(tk, ev, eventKey);
+    // ---- 講題 ----
+    var slots = known.map(function (r) { return r.row; }).sort(function (a, b) { return a - b; });
+    var rows = talks.map(function (t) { return talkToCells(t, key); });
+    var n = Math.min(slots.length, rows.length);
+    for (var i = 0; i < n; i++) writeRow_(tk, slots[i], rows[i], slots[i]);
+    if (rows.length > slots.length) {
+      var after = slots.length ? slots[slots.length - 1] : talkInsertPoint_(tk, ev, data.date);
+      for (var j = slots.length; j < rows.length; j++) {
         tk.sheet.insertRowAfter(after);
         var tplRow = after >= 2 ? after : null;
         copyLook_(tk.sheet, tplRow, after + 1);
-        writeRow_(tk, after + 1, cells, tplRow);
+        writeRow_(tk, after + 1, rows[j], tplRow);
+        after++;
       }
+    } else {
+      slots.slice(rows.length).sort(function (a, b) { return b - a; }).forEach(function (r) { tk.sheet.deleteRow(r); });
     }
-    return fresh_(start);
+    return fresh_(start, { key: key });
   });
 }
 
-// 這場還沒有任何講題列：插在「日期比它早的場次」的最後一個講題後面
-function talkInsertPoint_(tk, ev, eventKey) {
+// 這場還沒有任何講題列：插在「日期不晚於它的場次」的最後一個講題後面
+function talkInsertPoint_(tk, ev, date) {
   var dateOf = {};
   ev.rows.forEach(function (r) { dateOf[String(r[ev.idx.key])] = isoDate(r[ev.idx.date]); });
-  var mine = dateOf[eventKey], best = 1;
+  var best = 1;
   tk.rows.forEach(function (r, j) {
     var d = dateOf[String(r[tk.idx.event_key])];
-    if (d && d <= mine) best = j + 2;
+    if (d && d <= date) best = j + 2;
   });
   return best;
-}
-
-function api_deleteTalk(ref) {
-  var start = Date.now();
-  return withLock_(function () {
-    var tk = talks_();
-    check_(tk, ref);
-    tk.sheet.deleteRow(ref.row);
-    return fresh_(start);
-  });
-}
-
-// 拖拉排序：refs 是這場講題的新順序。這些講題現在佔的列（由上往下）就是位子，
-// 依新順序把整列內容填回去。有公式的欄位不搬，讓它自己重算
-function api_reorderTalks(eventKey, refs) {
-  var start = Date.now();
-  return withLock_(function () {
-    var tk = talks_();
-    refs.forEach(function (ref) {
-      var row = check_(tk, ref);
-      if (String(row[tk.idx.event_key]) !== eventKey) throw new Error('STALE:講題已經不屬於這一場了。請重新整理。');
-    });
-    var slots = refs.map(function (r) { return r.row; }).sort(function (a, b) { return a - b; });
-    var top = slots[0], h = slots[slots.length - 1] - top + 1, w = tk.width;
-    var block = tk.sheet.getRange(top, 1, h, w);
-    var values = block.getValues(), formulas = block.getFormulas();
-    var src = refs.map(function (r) { return values[r.row - top]; });
-    slots.forEach(function (rowNum, i) {
-      var out = src[i];
-      var hasFormula = formulas[rowNum - top].some(Boolean);
-      if (!hasFormula) { tk.sheet.getRange(rowNum, 1, 1, w).setValues([out]); return; }
-      out.forEach(function (val, c) { if (!formulas[rowNum - top][c]) tk.sheet.getRange(rowNum, c + 1).setValue(val); });
-    });
-    return fresh_(start);
-  });
 }
 
 // ---------- rundown（自動） ----------
