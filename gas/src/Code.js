@@ -281,6 +281,34 @@ function applyDecisions_(decisions) {
   });
 }
 
+// 審核頁的「確認」：只寫這一個講題。decisions = [{ row, field, taken, value }]，
+// value 是要寫進去的值（講者的版本，或揪松團「改一下再採用」後的版本）。
+// 一樣先比對：那一列被別人動過、或連結碼已經換人（講題被搬走、停用），就整批不寫
+function api_review(payload) {
+  var start = Date.now();
+  return withLock_(function () {
+    var tk = talks_(), ref = payload.talkRef;
+    var row = check_(tk, ref);
+    if (tk.idx.link_code < 0 || String(row[tk.idx.link_code]) !== payload.code) throw new Error('STALE:這個講題的講者連結已經換過或停用了。請重新整理。');
+    var talk = rowToTalk(row, tk.idx), next = talkNorm(talk), taken = 0;
+    (payload.decisions || []).forEach(function (d) {
+      if (!d.taken) return;
+      if (TALK_FIELDS.every(function (f) { return f[0] !== d.field; })) return; // 只收講題的欄位
+      next[d.field] = talkNorm(Object.assign({}, talk, (function () { var o = {}; o[d.field] = d.value; return o; })()))[d.field];
+      taken++;
+    });
+    if (taken) {
+      var errs = validateTalk(next);
+      if (errs.length) throw new Error(errs.join('\n'));
+      var cells = talkToCells(Object.assign({}, next, { link_code: talk.link_code }), talk.event_key);
+      delete cells.event_key;
+      writeRow_(tk, ref.row, cells, ref.row);
+    }
+    applyDecisions_((payload.decisions || []).map(function (d) { return { row: d.row, code: payload.code, field: d.field, taken: d.taken }; }));
+    return fresh_(start);
+  });
+}
+
 // ---------- 寫入 ----------
 
 // 整場一起存：場次資訊＋這場所有講題（新順序），一次寫進試算表。

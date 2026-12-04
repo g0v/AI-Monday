@@ -40,3 +40,11 @@ test('刪掉放著陣列公式的那一列時，只清空資料、不刪整列',
   assert.equal(ctx.deleteRowSafe_(t, 2), 'cleared');
   assert.deepEqual(log, ['delete 3', 'clear 2,2', 'clear 2,3']);
 });
+
+test('審核：講者的值經過 talkNorm 後才寫（關鍵字字串、講者陣列都對）', () => {
+  const talk = { title: 't', description: '', speakers: [{ name: 'A', affiliation: '', url: '' }], duration_min: '10', slides_url: '', video: '', license: '', keywords: [] };
+  const norm = (field, value) => ctx.talkNorm(Object.assign({}, talk, { [field]: value }))[field];
+  assert.deepEqual(JSON.parse(JSON.stringify(norm('keywords', '地端模型、醫療'))), ['地端模型', '醫療']);
+  assert.deepEqual(JSON.parse(JSON.stringify(norm('speakers', [{ name: 'A', affiliation: '甲', url: '' }, { name: '', affiliation: '', url: '' }]))), [{ name: 'A', affiliation: '甲', url: '' }]);
+  assert.equal(norm('duration_min', 15), '15');
+});

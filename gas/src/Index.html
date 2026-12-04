@@ -236,6 +236,13 @@
   .rv-state { font-size: 12.5px; color: var(--muted); }
   .sp-badge { background: var(--mark); }
   .link-url { font-size: 12.5px; margin-bottom: 8px; }
+  .seg3 { grid-template-columns: 1fr 1fr 1fr; }
+  .seg-n { margin-left: 6px; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--mark); color: var(--text); font-size: 12px; font-weight: 600; display: inline-grid; place-items: center; }
+  .rv-chip { background: var(--mark); color: var(--text); }
+  .review-link { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--mark); border-radius: var(--r-md); padding: 8px 8px 8px 12px; margin: 12px 0 4px; font-size: 14px; }
+  .rv-edit { display: grid; gap: 6px; }
+  .rv-edit .chips-wrap::before, .rv-edit .chips-wrap::after { display: none; }
+  .sp-mini { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: var(--r-sm); }
   .sp-list { display: grid; gap: 8px; }
   .sprow { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
   .sprow-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 2px; padding: 2px 4px; min-height: 56px; }
@@ -290,7 +297,8 @@
   // 拖拉用 SortableJS（cdnjs）。載不到就退回上下箭頭，功能不會消失
   var canDrag = typeof Sortable !== 'undefined';
   var state = {
-    boot: null, data: null, sel: null, mode: '', past: false, q: '',
+    boot: null, data: null, sel: null, mode: '', list: 'next', q: '', // list：next 接下來／past 過去／review 待確認
+    review: null,     // 審核頁：{ row: 講題在試算表的列號, decisions: { 待確認表列號: { taken, value, edited, editing, draft } } }
     model: null,      // 正在編輯的這一場（見 buildModel）
     guard: null,      // 有沒存的修改又要離開時：{ run: 確定離開要做的事 }
     busy: false, refreshing: false, errors: null, stale: false, timing: null,
@@ -373,7 +381,6 @@
     var m = {
       isNew: !e, eventRef: e ? e.ref : null, event: e ? eventFields(e) : blankEvent(), eventOpen: !e,
       talks: all.map(function (t) { return { uid: ++uidSeq, ref: t.ref, data: talkFields(t), open: false, deleted: false, pending: t.pending || [] }; }),
-      decisions: {}, // 講者修改的決定：{ 待確認表的列號: { taken, code, field, prev } }，按儲存才記進試算表
       knownRefs: all.map(function (t) { return t.ref; }),
       errs: null,
     };
@@ -394,20 +401,22 @@
       if (!t.ref) { if (!t.deleted && !talkIsEmpty(talkPayload(t.data))) n++; return; }
       if (t.deleted) { n++; del++; return; }
       // 對講者修改做了決定（就算是「不採用」）也算一處：要按儲存才會記下來
-      if (cmpTalk(t.data) !== m.orig.talks[t.uid] || hasDecision(m, t)) n++;
+      if (cmpTalk(t.data) !== m.orig.talks[t.uid]) n++;
     });
     var order = m.talks.filter(function (t) { return t.ref && !t.deleted; }).map(function (t) { return t.uid; }).join(',');
     var origOrder = m.orig.order.split(',').filter(function (u) { return m.talks.some(function (t) { return String(t.uid) === u && !t.deleted; }); }).join(',');
     if (order !== origOrder) n++;
     return { n: n, del: del };
   }
-  function hasDecision(m, t) { return (t.pending || []).some(function (p) { return m.decisions[p.row]; }); }
-  function openPending(m, t) { return (t.pending || []).filter(function (p) { return !m.decisions[p.row]; }); }
   function dirty() { var m = state.model; return !!m && (m.isNew ? true : changes(m).n > 0); }
 
   // ---------- 導覽 ----------
   // 要離開這一場（返回、開別場、重新整理）時，有沒存的修改就先擋下來問
-  function needsGuard() { return !!state.model && !state.busy && (state.model.isNew ? hasNewInput() : dirty()); }
+  function needsGuard() {
+    if (state.busy) return false;
+    if (state.mode === 'review') return !!state.review && Object.keys(state.review.decisions).length > 0;
+    return !!state.model && (state.model.isNew ? hasNewInput() : dirty());
+  }
   function leave(run) {
     if (needsGuard()) { state.guard = { run: run }; render(); return; }
     run();
@@ -423,13 +432,22 @@
     try { google.script.history.push({ mode: 'new' }); } catch (e) {}
     render({ resetMain: true });
   }
-  function toList() { state.mode = ''; state.model = null; state.guard = null; state.errors = null; render(); }
+  function toList() { state.mode = ''; state.model = null; state.review = null; state.guard = null; state.errors = null; render(); }
+  function openReview(row, push) {
+    state.mode = 'review'; state.model = null; state.review = { row: row, decisions: {} }; state.guard = null; state.errors = null; state.stale = false;
+    if (push !== false) { try { google.script.history.push({ mode: 'review', row: row }); } catch (e) {} }
+    render({ resetMain: true });
+  }
   try {
     // 手機的返回鍵：有沒存的修改就把頁面推回來，改成問一次
     google.script.history.setChangeHandler(function (e) {
       var s = e.state || {};
-      var target = function () { if (s.mode === 'event' && s.sel && eventByKey(s.sel)) openEvent(s.sel, false); else toList(); };
-      if (needsGuard()) { try { google.script.history.push({ mode: 'event', sel: state.sel }); } catch (x) {} leave(target); }
+      var target = function () {
+        if (s.mode === 'event' && s.sel && eventByKey(s.sel)) openEvent(s.sel, false);
+        else if (s.mode === 'review' && findReview(s.row)) openReview(s.row, false);
+        else toList();
+      };
+      if (needsGuard()) { try { google.script.history.push(state.mode === 'review' ? { mode: 'review', row: state.review.row } : { mode: 'event', sel: state.sel }); } catch (x) {} leave(target); }
       else target();
     });
   } catch (e) {}
@@ -438,6 +456,7 @@
   // 電腦版右邊不要空著：沒選場次時，打開接下來最近的一場
   function ensureSelection() {
     if (!wide.matches || state.mode || !state.data) return;
+    if (state.list === 'review') { var first = reviewItems()[0]; if (first) { state.mode = 'review'; state.review = { row: first.t.ref.row, decisions: {} }; } return; }
     var t = today(), next = state.data.events.filter(function (e) { return e.date >= t; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; })[0];
     var pick = (state.sel && eventByKey(state.sel)) ? state.sel : next ? next.key : null;
     if (pick) { state.sel = pick; state.mode = 'event'; state.model = buildModel(pick); setTimeout(checkSite); }
@@ -516,11 +535,18 @@
         content = '<div class="found">' + (found.length ? '找到 ' + found.length + ' 場' : '') + '</div>' + (found.length ? byYear(found) : '<div class="empty">找不到「' + esc(state.q) + '」</div>');
       } else {
         var t = today();
-        var evs = state.data.events.filter(function (e) { return state.past ? e.date < t : e.date >= t; })
-          .sort(function (a, b) { return state.past ? (a.date < b.date ? 1 : -1) : (a.date < b.date ? -1 : 1); })
-          .map(function (e) { return { e: e }; });
-        content = '<div class="seg" role="group"><button data-act="tab" data-past="0" aria-pressed="' + !state.past + '">接下來</button><button data-act="tab" data-past="1" aria-pressed="' + state.past + '">過去</button></div>' +
-          (evs.length ? byYear(evs) : '<div class="empty">' + (state.past ? '沒有過去的場次' : '接下來還沒有場次') + '</div>');
+        var past = state.list === 'past', nRev = reviewItems().length;
+        var seg = '<div class="seg seg3" role="group">' +
+          '<button data-act="tab" data-v="next" aria-pressed="' + (state.list === 'next') + '">接下來</button>' +
+          '<button data-act="tab" data-v="past" aria-pressed="' + past + '">過去</button>' +
+          '<button data-act="tab" data-v="review" aria-pressed="' + (state.list === 'review') + '">待確認' + (nRev ? '<span class="seg-n">' + nRev + '</span>' : '') + '</button></div>';
+        if (state.list === 'review') content = seg + reviewList();
+        else {
+          var evs = state.data.events.filter(function (e) { return past ? e.date < t : e.date >= t; })
+            .sort(function (a, b) { return past ? (a.date < b.date ? 1 : -1) : (a.date < b.date ? -1 : 1); })
+            .map(function (e) { return { e: e }; });
+          content = seg + (evs.length ? byYear(evs) : '<div class="empty">' + (past ? '沒有過去的場次' : '接下來還沒有場次') + '</div>');
+        }
       }
       var br = state.data.brokenRows || [];
       var warn = br.length ? '<div class="errors" role="alert">「場次」表有 ' + br.length + ' 列的代號是空的或錯誤值（第 ' + br.slice(0, 5).join('、') + (br.length > 5 ? '…' : '') + ' 列），這些場次暫時看不到，也暫時不能存檔。請先修好試算表的代號欄。</div>' : '';
@@ -532,8 +558,9 @@
 
   // ---------- 一場一頁 ----------
   function mainPane() {
+    if (state.mode === 'review') return reviewPane();
     if (!state.mode || !state.model) {
-      return '<section class="pane main-pane"><header class="bar"><h1></h1></header><div class="pane-body"><div class="placeholder-main">' + (state.data ? '從左邊選一場' : '') + '</div></div></section>';
+      return '<section class="pane main-pane"><header class="bar"><h1></h1></header><div class="pane-body"><div class="placeholder-main">' + (state.data ? (state.list === 'review' ? '沒有等待確認的修改' : '從左邊選一場') : '') + '</div></div></section>';
     }
     var m = state.model, ev = m.event;
     var title = m.isNew ? '新增場次' : (validDateLike(ev.date) ? md(ev.date) + ' ' + ev.series : '場次');
@@ -622,8 +649,8 @@
     var p = talkPayload(d), empty = talkIsEmpty(p);
     var title = d.title || (empty ? '（預留空位）' : '（還沒有講題）');
     var meta = empty ? '網站上顯示為「待邀約」' : [speakerText(d.speakers) || '還沒有講者', d.duration_min ? d.duration_min + ' 分鐘' : '', d.video ? '有錄影' : ''].filter(Boolean).join('・');
-    var state1 = !t.ref ? '新的' : t.deleted ? '' : (cmpTalk(d) !== m.orig.talks[t.uid] || hasDecision(m, t)) ? '已修改' : '';
-    var waiting = t.deleted ? 0 : openPending(m, t).length;
+    var state1 = !t.ref ? '新的' : t.deleted ? '' : cmpTalk(d) !== m.orig.talks[t.uid] ? '已修改' : '';
+    var waiting = t.deleted ? 0 : (t.pending || []).length;
     var order = canDrag
       ? '<button class="handle" aria-label="拖拉調整順序"' + (m.talks.length > 1 && !state.busy ? '' : ' disabled') + '>' + I.grip + '</button>'
       : '<span class="updown"><button class="tool" data-act="up" data-i="' + i + '" aria-label="往上移"' + (i ? '' : ' disabled') + '>' + I.up + '</button><button class="tool" data-act="down" data-i="' + i + '" aria-label="往下移"' + (i < m.talks.length - 1 ? '' : ' disabled') + '>' + I.down + '</button></span>';
@@ -647,45 +674,139 @@
       : swipe('<div class="block-head"' + swiped + '>' + order +
         '<button class="summary" data-act="toggle-talk" data-t="' + t.uid + '"' + (t.deleted ? ' disabled' : '') + '><div class="t">' + esc(title) + (state1 ? '<span class="badge">' + state1 + '</span>' : '') + (waiting ? '<span class="badge sp-badge">講者修改 ' + waiting + '</span>' : '') + (t.deleted ? '<span class="badge">儲存時刪除</span>' : '') + '</div>' +
         '<div class="meta">' + esc(meta) + '</div></button>' + right + '</div>');
-    var body = opened ? '<div class="block-body">' + errList(errs) + reviewHtml(t) + talkFieldsHtml(t) + '</div>' : '';
+    // 講者修改不在這裡審（審核有自己的一頁），這裡只放入口
+    var goRev = waiting ? '<div class="review-link"><span>講者送來 ' + waiting + ' 筆修改</span><button type="button" class="rv-btn yes" data-act="goto-review" data-row="' + t.ref.row + '">去審核</button></div>' : '';
+    var body = opened ? '<div class="block-body">' + errList(errs) + goRev + talkFieldsHtml(t) + '</div>' : '';
     return '<div class="block' + (errs && errs.length ? ' bad' : '') + (t.deleted ? ' deleted' : '') + '" id="b-' + t.uid + '" data-uid="' + t.uid + '">' + head + body + '</div>';
   }
 
-  // ---------- 講者送來的修改 ----------
-  // 原本的劃掉、改成的標黃；採用就像自己改的一樣（還能再修），按儲存才寫進正式資料、也才記下決定
-  function reviewHtml(t) {
-    var m = state.model, list = t.pending || [];
-    if (!list.length) return '';
-    var orig = talkNorm(talkPayload(origData(t)));
-    var items = list.map(function (p) {
-      var dec = m.decisions[p.row];
-      var changedSince = fieldText(p.field, orig[p.field]) !== p.oldText; // 講者送出之後，這一欄又被改過
-      var acts = dec
-        ? '<span class="rv-state">' + (dec.taken ? '已採用・儲存後生效' : '不採用・儲存後記下') + '</span><button type="button" class="rv-btn" data-act="rv-undo" data-t="' + t.uid + '" data-r="' + p.row + '">復原</button>'
-        : '<button type="button" class="rv-btn yes" data-act="rv-take" data-t="' + t.uid + '" data-r="' + p.row + '">採用</button><button type="button" class="rv-btn" data-act="rv-reject" data-t="' + t.uid + '" data-r="' + p.row + '">不採用</button>';
-      return '<div class="rv-item' + (dec ? ' done' : '') + '"><div class="rv-label">' + esc(p.label) + '</div>' +
-        '<div class="rv-was">' + esc(p.oldText || '（空白）') + '</div><div class="rv-now">' + esc(p.newText || '（空白）') + '</div>' +
-        (changedSince && !dec ? '<div class="rv-warn">講者送出之後，這一欄又被改過，採用會蓋掉那次修改</div>' : '') +
+  // ---------- 審核頁 ----------
+  // 待確認清單：有講者修改的講題，最早送出的排最上面
+  function reviewItems() {
+    var out = [];
+    if (!state.data) return out;
+    state.data.events.forEach(function (e) {
+      talksOf(e.key).forEach(function (t) {
+        if (t.pending && t.pending.length) out.push({ e: e, t: t, time: t.pending.map(function (p) { return p.time; }).sort()[0] });
+      });
+    });
+    return out.sort(function (a, b) { return a.time < b.time ? -1 : a.time > b.time ? 1 : 0; });
+  }
+  function findReview(row) { return reviewItems().filter(function (it) { return it.t.ref.row === row; })[0]; }
+  function reviewList() {
+    var items = reviewItems();
+    if (!items.length) return '<div class="empty">沒有等待確認的修改</div>';
+    return '<div class="list" style="margin-top:12px">' + items.map(function (it) {
+      var cur = state.mode === 'review' && state.review && state.review.row === it.t.ref.row;
+      return '<button class="card" data-act="open-review" data-row="' + it.t.ref.row + '" aria-current="' + (wide.matches && cur) + '">' +
+        '<div class="row1"><span class="date">' + md(it.e.date) + '</span><span class="series">' + esc(it.e.series) + '</span><span class="chip rv-chip">' + it.t.pending.length + ' 欄</span></div>' +
+        '<div class="theme">' + esc(it.t.title || speakerText(it.t.speakers) || '（還沒有講題）') + '</div>' +
+        '<div class="meta">改了：' + esc(it.t.pending.map(function (p) { return p.label; }).join('、')) + '</div>' +
+        '<div class="meta" style="font-size:12.5px">講者連結送出・' + esc(it.time) + '</div></button>';
+    }).join('') + '</div>';
+  }
+
+  // 「改一下再採用」的編輯器：依欄位類型給對的輸入方式
+  function rvEditor(p, d) {
+    var r = p.row, v = d.draft;
+    if (p.field === 'speakers') {
+      return '<div class="rv-edit">' + v.map(function (sp, i) {
+        return '<div class="sp-mini">' +
+          '<input type="text" data-rv="' + r + '" data-k="name" data-i="' + i + '" value="' + esc(sp.name) + '" placeholder="名字" autocomplete="off">' +
+          '<input type="text" data-rv="' + r + '" data-k="affiliation" data-i="' + i + '" value="' + esc(sp.affiliation) + '" placeholder="單位" autocomplete="off">' +
+          '<input type="url" data-rv="' + r + '" data-k="url" data-i="' + i + '" value="' + esc(sp.url) + '" placeholder="個人網址" autocomplete="off"></div>';
+      }).join('') + '<button type="button" class="add-link" data-act="rv-add-sp" data-r="' + r + '">＋ 加一位講者</button></div>';
+    }
+    if (p.field === 'license') {
+      return '<div class="rv-edit"><div class="chips-wrap"><div class="chips">' + state.boot.options.licenses.map(function (o) {
+        return '<button type="button" data-act="rv-lic" data-r="' + r + '" data-v="' + esc(o) + '" aria-pressed="' + (v === o) + '">' + esc(o) + '</button>';
+      }).join('') + '</div></div></div>';
+    }
+    if (p.field === 'title' || p.field === 'description') return '<div class="rv-edit"><textarea data-rv="' + r + '" rows="' + (p.field === 'title' ? 1 : 3) + '">' + esc(v) + '</textarea></div>';
+    var type = p.field === 'duration_min' ? 'number' : /url|video/.test(p.field) ? 'url' : 'text';
+    return '<div class="rv-edit"><input type="' + type + '" data-rv="' + r + '" value="' + esc(v) + '" autocomplete="off"' + (p.field === 'keywords' ? ' placeholder="用頓號分隔"' : '') + '></div>';
+  }
+  // 編輯器裡的值 ↔ 欄位的值（關鍵字在編輯器裡是一行字）
+  function toDraft(field, value) {
+    if (field === 'speakers') { var a = (value || []).map(function (x) { return { name: x.name || '', affiliation: x.affiliation || '', url: x.url || '' }; }); return a.length ? a : [{ name: '', affiliation: '', url: '' }]; }
+    if (field === 'keywords') return (value || []).join('、');
+    return value == null ? '' : String(value);
+  }
+  function fromDraft(field, draft) {
+    if (field === 'keywords') return String(draft || '').split(/[、,，]/).map(function (x) { return x.trim(); }).filter(Boolean);
+    if (field === 'speakers') return draft.filter(function (x) { return x.name || x.affiliation || x.url; });
+    return draft;
+  }
+
+  function reviewPane() {
+    var rv = state.review, it = rv && findReview(rv.row);
+    var bar = '<header class="bar"><button class="icon-btn back-list" data-act="back" aria-label="返回">' + I.back + '</button><h1>審核講者修改</h1></header>';
+    if (!it) return '<section class="pane main-pane">' + bar + '<div class="pane-body"><div class="placeholder-main">這筆已經處理完了</div></div></section>';
+    var t = it.t, cur = talkNorm(t);
+    var items = t.pending.map(function (p) {
+      var d = rv.decisions[p.row];
+      // 講者送出之後，這一欄又被改過：採用會蓋掉那次修改，要讓人知道
+      var changedSince = fieldText(p.field, cur[p.field]) !== p.oldText;
+      var now = d && d.editing ? rvEditor(p, d)
+        : '<div class="rv-now">' + esc((d && d.edited ? fieldText(p.field, d.value) : p.newText) || '（空白）') + (d && d.edited ? '<span class="badge">改過</span>' : '') + '</div>';
+      var acts = d && d.editing
+        ? '<button type="button" class="rv-btn yes" data-act="rv-edit-done" data-r="' + p.row + '">採用改過的版本</button><button type="button" class="rv-btn" data-act="rv-edit-cancel" data-r="' + p.row + '">取消</button>'
+        : d ? '<span class="rv-state">' + (d.taken ? (d.edited ? '改過後採用' : '採用') : '不採用') + '</span><button type="button" class="rv-btn" data-act="rv-undo" data-r="' + p.row + '">復原</button>'
+        : '<button type="button" class="rv-btn yes" data-act="rv-take" data-r="' + p.row + '">採用</button><button type="button" class="rv-btn" data-act="rv-reject" data-r="' + p.row + '">不採用</button>' +
+          '<button type="button" class="rv-btn" data-act="rv-edit" data-r="' + p.row + '">改一下再採用</button>';
+      return '<div class="rv-item' + (d && !d.editing ? ' done' : '') + '"><div class="rv-label">' + esc(p.label) + '</div>' +
+        '<div class="rv-was">' + esc(p.oldText || '（空白）') + '</div>' + now +
+        (changedSince && !(d && !d.editing) ? '<div class="rv-warn">講者送出之後，這一欄又被改過；採用會蓋掉那次修改</div>' : '') +
         '<div class="rv-acts">' + acts + '</div></div>';
     }).join('');
-    var left = openPending(m, t).length;
-    return '<div class="review"><div class="rv-head"><span>講者送來的修改</span><span class="rv-time">講者連結・' + esc(list[0].time) + '</span></div>' + items +
-      (left > 1 ? '<div class="rv-acts" style="justify-content:flex-end"><button type="button" class="rv-btn" data-act="rv-all" data-t="' + t.uid + '">全部採用</button></div>' : '') + '</div>';
+    var undecided = t.pending.filter(function (p) { return !rv.decisions[p.row]; }).length;
+    var top = state.errors ? '<div class="errors" role="alert">' + esc(state.errors) + (state.stale ? '<br><button data-act="reload">重新讀取</button>' : '') + '</div>' : '';
+    var inner = top +
+      '<div class="card"><div class="row1"><span class="date">' + md(it.e.date) + '</span><span class="series">' + esc(it.e.series) + '</span></div>' +
+      '<div class="theme" style="font-weight:600">' + esc(t.title || speakerText(t.speakers) || '（還沒有講題）') + '</div>' +
+      '<div class="meta">講者連結送出・' + esc(it.time) + '</div></div>' +
+      '<div class="section-title" style="display:flex;justify-content:space-between;align-items:center"><span>講者改了 ' + t.pending.length + ' 欄</span>' +
+      (undecided > 1 ? '<button type="button" class="rv-btn" data-act="rv-all">剩下的全部採用</button>' : '') + '</div>' +
+      '<div class="review">' + items + '</div>';
+    return '<section class="pane main-pane' + (state.busy ? ' is-busy' : '') + '" aria-busy="' + !!state.busy + '">' + bar + (state.busy ? '<div class="progress" role="progressbar" aria-label="儲存中"></div>' : '') +
+      '<div class="pane-body" data-scroll="main"><div class="pane-inner">' + inner + '</div></div>' + reviewFoot(t) + '</section>';
   }
-  // 這個講題開頁時的樣子（用來判斷講者送出後有沒有人又改過）
-  function origData(t) {
-    var src = ((state.data.talks[state.sel] || []).filter(function (x) { return x.ref && t.ref && x.ref.row === t.ref.row; })[0]);
-    return src ? talkFields(src) : t.data;
+  function reviewFoot(t) {
+    var rv = state.review, ds = Object.keys(rv.decisions).map(function (k) { return rv.decisions[k]; });
+    if (state.guard) {
+      return '<div class="foot guard"><div class="inner"><span class="note">有 ' + ds.length + ' 個決定還沒確認</span>' +
+        '<button class="secondary danger" data-act="guard-leave">放棄</button><button class="primary" data-act="guard-stay">繼續審核</button></div></div>';
+    }
+    var taken = ds.filter(function (d) { return d.taken && !d.editing; }).length, rejected = ds.filter(function (d) { return !d.taken && !d.editing; }).length;
+    var editing = ds.some(function (d) { return d.editing; }), left = t.pending.length - ds.length;
+    var label = state.busy ? '確認中' : !ds.length ? '還沒有決定' : '確認' + (taken ? '・採用 ' + taken : '') + (rejected ? '・不採用 ' + rejected : '');
+    var enabled = !state.busy && ds.length && !editing;
+    return '<div class="foot"><div class="inner"><button class="primary' + (state.busy ? ' busy' : '') + '" data-act="rv-confirm"' + (enabled ? '' : ' disabled') + '>' +
+      (state.busy ? '<span class="spinner" aria-hidden="true"></span>' : '') + esc(label) + '</button></div>' +
+      '<div class="debug">' + (editing ? '先按「採用改過的版本」或「取消」' : left && ds.length ? '還有 ' + left + ' 欄沒決定，會留著下次再審' : '只會寫入這一個講題') + '</div></div>';
   }
-  // 把講者送來的值套進表單
-  function applyValue(t, field, value) {
-    var d = t.data;
-    if (field === 'speakers') d.speakers = (value || []).map(function (s) { return { name: s.name || '', affiliation: s.affiliation || '', url: s.url || '' }; });
-    else if (field === 'keywords') d.keywords = (value || []).join('、');
-    else d[field] = value == null ? '' : String(value);
-    if (field === 'speakers' && !d.speakers.length) d.speakers = [{ name: '', affiliation: '', url: '' }];
+  function pendingOf(row) { var it = findReview(state.review.row); return it && it.t.pending.filter(function (p) { return p.row === +row; })[0]; }
+  function confirmReview() {
+    var rv = state.review, it = findReview(rv.row), t = it.t;
+    var decisions = t.pending.filter(function (p) { return rv.decisions[p.row]; }).map(function (p) {
+      var d = rv.decisions[p.row];
+      return { row: p.row, field: p.field, taken: d.taken, value: d.taken ? (d.edited ? d.value : p.value) : null };
+    });
+    // 採用後的講題先在這裡檢查一次（跟伺服器同一份規則），錯了就不送
+    var next = talkNorm(t);
+    decisions.forEach(function (d) { if (d.taken) { var o = {}; o[d.field] = d.value; next[d.field] = talkNorm(Object.assign({}, t, o))[d.field]; } });
+    var errs = validateTalk(next);
+    if (errs.length) { state.errors = '採用後的講題有問題，先改一下：\n' + errs.join('\n'); render(); return; }
+    state.busy = true; state.errors = null; render();
+    call('api_review', { talkRef: t.ref, code: t.link_code, decisions: decisions }).then(function (r) {
+      state.busy = false; state.data = r.data; rebuildLater();
+      // 這個講題還有沒決定的就留在原地；處理完就跳下一筆
+      var again = findReview(rv.row), nextIt = reviewItems()[0];
+      if (again) { toast('已確認，還有 ' + again.t.pending.length + ' 欄沒決定'); openReview(rv.row, false); }
+      else if (nextIt) { toast('已確認，下一筆'); openReview(nextIt.t.ref.row); }
+      else { toast('全部處理完了'); state.review = null; state.mode = ''; render({ resetMain: true }); }
+    }).catch(function (e) { var m = errMsg(e); state.busy = false; state.stale = /^STALE:/.test(m); state.errors = m.replace(/^STALE:/, ''); render(); });
   }
-  function snapshotField(t, field) { return JSON.parse(JSON.stringify(t.data[field])); }
 
   // ---------- 講者連結 ----------
   function linkHtml(t) {
@@ -911,9 +1032,7 @@
     // 有錯的卡片都標紅框，先打開第一張
     if (first != null) { m.errs = errs; state.errors = null; openOnly(first); return; }
     m.errs = null; state.busy = true; state.errors = null; render();
-    var decisions = [];
-    m.talks.forEach(function (t) { (t.pending || []).forEach(function (p) { var d = m.decisions[p.row]; if (d) decisions.push({ row: p.row, code: d.code, field: p.field, taken: d.taken }); }); });
-    call('api_saveEventAll', { event: m.event, eventRef: m.eventRef, talks: live.map(function (t) { return talkPayload(t.data); }), knownRefs: m.knownRefs, decisions: decisions }).then(function (r) {
+    call('api_saveEventAll', { event: m.event, eventRef: m.eventRef, talks: live.map(function (t) { return talkPayload(t.data); }), knownRefs: m.knownRefs }).then(function (r) {
       state.busy = false; state.data = r.data; toast(m.isNew ? '已建立' : '已儲存'); rebuildLater();
       openEvent(r.key, m.isNew);
     }).catch(function (e) {
@@ -943,6 +1062,11 @@
     if (el.tagName === 'TEXTAREA') grow(el);
     // 搜尋：注音／倉頡組字中不重畫，組完字（compositionend）才搜
     if (el.dataset.q) { state.q = el.value; if (!ev.isComposing) render(); return; }
+    if (el.dataset.rv && state.review) {
+      var dr = state.review.decisions[el.dataset.rv];
+      if (dr) { if (el.dataset.k) dr.draft[+el.dataset.i][el.dataset.k] = el.value; else dr.draft = el.value; }
+      return;
+    }
     if (!state.model || el.dataset.s == null) return;
     var d = scopeData(el.dataset.s);
     if (el.dataset.f) d[el.dataset.f] = el.value;
@@ -997,13 +1121,20 @@
     var act = b.dataset.act, i = +b.dataset.i, t = b.dataset.t != null ? talkByUid(b.dataset.t) : null;
     if (act === 'theme') { toggleTheme(); return; }
     if (act === 'guard-stay') { state.guard = null; render(); return; }
-    if (act === 'guard-leave') { var run = state.guard.run; state.guard = null; state.model = null; run(); return; }
+    if (act === 'guard-leave') { var run = state.guard.run; state.guard = null; state.model = null; state.review = null; run(); return; }
     if (state.busy) return;
     switch (act) {
       case 'back': leave(toList); break;
       case 'refresh': leave(function () { refresh(); }); break;
       case 'reload': state.model = null; refresh(); break;
-      case 'tab': state.past = b.dataset.past === '1'; render(); break;
+      case 'tab': {
+        var v = b.dataset.v;
+        // 電腦版右邊跟著換：切到待確認就打開第一筆，切回場次就打開場次
+        leave(function () { state.list = v; if (wide.matches) { state.mode = ''; state.model = null; state.review = null; } render({ resetMain: true }); });
+        break;
+      }
+      case 'open-review': { var rr = +b.dataset.row; if (!(state.mode === 'review' && state.review && state.review.row === rr)) leave(function () { openReview(rr); }); break; }
+      case 'goto-review': { var gr = +b.dataset.row; leave(function () { state.list = 'review'; openReview(gr); }); break; }
       case 'clear-q': state.q = ''; render(); break;
       case 'open': if (b.dataset.key !== state.sel || !state.mode) leave(function () { openEvent(b.dataset.key); }); break;
       case 'new-event': leave(newEvent); break;
@@ -1022,20 +1153,15 @@
         }).catch(function (e) { var msg = errMsg(e); state.busy = false; state.stale = /^STALE:/.test(msg); state.errors = msg.replace(/^STALE:/, ''); render(); });
         break;
       }
-      case 'rv-take': case 'rv-reject': case 'rv-all': {
-        var targets = act === 'rv-all' ? openPending(state.model, t) : (t.pending || []).filter(function (p) { return String(p.row) === b.dataset.r; });
-        targets.forEach(function (p) {
-          var dec = { taken: act !== 'rv-reject', code: t.data.link_code, field: p.field, prev: snapshotField(t, p.field) };
-          if (dec.taken) applyValue(t, p.field, p.value);
-          state.model.decisions[p.row] = dec;
-        });
-        render(); break;
-      }
-      case 'rv-undo': {
-        var dec2 = state.model.decisions[b.dataset.r], p2 = (t.pending || []).filter(function (p) { return String(p.row) === b.dataset.r; })[0];
-        if (dec2 && dec2.taken && p2) t.data[p2.field] = dec2.prev; // 採用前是什麼就還原成什麼
-        delete state.model.decisions[b.dataset.r]; render(); break;
-      }
+      case 'rv-take': case 'rv-reject': state.review.decisions[b.dataset.r] = { taken: act === 'rv-take' }; render(); break;
+      case 'rv-all': (findReview(state.review.row).t.pending || []).forEach(function (p) { if (!state.review.decisions[p.row]) state.review.decisions[p.row] = { taken: true }; }); render(); break;
+      case 'rv-undo': delete state.review.decisions[b.dataset.r]; render(); break;
+      case 'rv-edit': { var pe = pendingOf(b.dataset.r); state.review.decisions[b.dataset.r] = { taken: true, editing: true, draft: toDraft(pe.field, pe.value) }; render(); break; }
+      case 'rv-edit-cancel': delete state.review.decisions[b.dataset.r]; render(); break;
+      case 'rv-edit-done': { var pd = pendingOf(b.dataset.r), dd = state.review.decisions[b.dataset.r]; dd.value = fromDraft(pd.field, dd.draft); dd.edited = true; dd.editing = false; render(); break; }
+      case 'rv-add-sp': state.review.decisions[b.dataset.r].draft.push({ name: '', affiliation: '', url: '' }); render(); break;
+      case 'rv-lic': { var dl = state.review.decisions[b.dataset.r]; dl.draft = dl.draft === b.dataset.v ? '' : b.dataset.v; render(); break; }
+      case 'rv-confirm': confirmReview(); break;
       case 'link-create':
         state.busy = true; render();
         call('api_linkCreate', t.ref).then(function (r) {

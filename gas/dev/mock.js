@@ -85,6 +85,15 @@
       return fresh({ code: r[c] });
     },
     api_linkRevoke: function (ref) { check(tk, ref)[tk.idx.link_code] = ''; return fresh(); },
+    api_review: function (p) {
+      var r = check(tk, p.talkRef);
+      if (r[tk.idx.link_code] !== p.code) throw new Error('STALE:這個講題的講者連結已經換過或停用了。');
+      var talk = rowToTalk(r, tk.idx), next = talkNorm(talk), taken = 0;
+      (p.decisions || []).forEach(function (d) { if (!d.taken) return; var o = {}; o[d.field] = d.value; next[d.field] = talkNorm(Object.assign({}, talk, o))[d.field]; taken++; });
+      if (taken) { var errs = validateTalk(next); if (errs.length) throw new Error(errs.join('\n')); var cells = talkToCells(Object.assign({}, next, { link_code: talk.link_code }), talk.event_key); delete cells.event_key; put(tk, r, cells); }
+      (p.decisions || []).forEach(function (d) { var x = pend.filter(function (q) { return q.row === d.row && q.code === p.code && q.status === '待確認'; })[0]; if (x) x.status = d.taken ? '已採用' : '不採用'; });
+      return fresh();
+    },
     api_rebuildRundown: function () { return { ms: 0 }; },
   };
 
