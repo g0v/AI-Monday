@@ -124,7 +124,6 @@
   .block-head.compact { min-height: 52px; }
   .head-tools { display: flex; align-items: center; gap: 4px; }
   .head-tools .remove { padding: 8px 6px; }
-  .more > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .summary { border: 0; background: none; text-align: left; padding: 6px 4px; min-width: 0; }
   .summary .t { font-weight: 600; overflow-wrap: anywhere; }
   .deleted .summary .t { text-decoration: line-through; color: var(--muted); }
@@ -156,7 +155,7 @@
     width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); }
   input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
   textarea { resize: none; min-height: 88px; overflow: hidden; }
-  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .chips button { min-height: 40px; padding: 0 14px; border: 1px solid var(--line); background: var(--surface); border-radius: 999px; font-size: 15px; }
   .chips button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
@@ -173,12 +172,20 @@
   .x:hover { color: var(--danger); }
   .x svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; }
   .add-link { border: 0; background: none; color: var(--accent); padding: 4px 0; font-size: 14px; min-height: 36px; }
-  .more { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; padding: 0 4px 0 12px; margin: 4px 0 0;
-    border: 1px solid var(--line); border-radius: var(--r-sm); background: none; color: var(--muted); font-size: 14px; text-align: left; }
-  .more svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
-  .more.open svg { transform: rotate(180deg); }
-  .more .filled { margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 12px; white-space: nowrap; }
-  .tier2 { margin-top: 16px; }
+  .sticky-head { position: sticky; top: 0; z-index: 2; background: var(--surface); border-radius: var(--r-md) var(--r-md) 0 0; border-bottom: 1px solid var(--line); }
+  .sticky-head + .block-body { border-top: 0; }
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; margin: 0 12px 10px; background: var(--line); border-radius: 8px; }
+  .tabs button { position: relative; border: 0; background: none; border-radius: 6px; height: 34px; font-size: 14px; color: var(--muted); display: flex; align-items: center; justify-content: center; gap: 6px; }
+  .tabs button[aria-selected="true"] { background: var(--surface); color: var(--text); font-weight: 600; }
+  .tab-n { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600; display: inline-grid; place-items: center; }
+  .tab-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); }
+  .one-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chip.chip-left { margin-left: 0; }
+  .site-btn.missing { opacity: .4; }
+  /* iPhone Safari 的日期、時間框有自己的最小寬度，兩欄並排時會撐破：拿掉原生外觀、允許縮 */
+  input[type=date], input[type=time] { -webkit-appearance: none; appearance: none; min-width: 0; display: block; }
+  input::-webkit-date-and-time-value { text-align: left; min-height: 1.5em; }
+  .two > .field { min-width: 0; }
   .group { border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px; margin-bottom: 8px; display: grid; gap: 8px; }
   .group-head { display: flex; justify-content: space-between; align-items: center; font-size: 14px; color: var(--muted); }
   .remove { border: 0; background: none; color: var(--danger); font-size: 14px; padding: 8px 0; }
@@ -212,6 +219,7 @@
     reload: '<svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 11-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>',
     chev: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
     x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    ext: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/></svg>',
     sheet: '<svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 3v18"/></svg>',
     up: '<svg viewBox="0 0 24 24"><path d="M18 15l-6-6-6 6"/></svg>',
     down: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
@@ -452,7 +460,7 @@
     }
     var m = state.model, ev = m.event;
     var title = m.isNew ? '新增場次' : (validDateLike(ev.date) ? md(ev.date) + ' ' + ev.series : '場次');
-    var bar = '<header class="bar"><button class="icon-btn back-list" data-act="back" aria-label="返回">' + I.back + '</button><h1>' + esc(title) + '</h1></header>';
+    var bar = '<header class="bar"><button class="icon-btn back-list" data-act="back" aria-label="返回">' + I.back + '</button><h1>' + esc(title) + '</h1>' + siteBtn() + '</header>';
     var top = state.errors ? '<div class="errors" role="alert">' + esc(state.errors) + (state.stale ? '<br><button data-act="reload">放棄我的修改，重新讀取</button>' : '') + '</div>' : '';
     var talks = m.talks.map(talkBlock).join('');
     var inner = top + eventBlock() +
@@ -476,32 +484,51 @@
 
   function errList(list) { return list && list.length ? '<div class="errors" role="alert">' + esc(list.join('\n')) + '</div>' : ''; }
 
-  function siteLink(m, e) {
-    if (m.isNew || !validDateLike(e.date)) return '';
-    var saved = eventByKey(state.sel), id = saved && eventId(saved.date, saved.series);
-    if (!saved) return '';
+  // 「在網站上看」：放在標題列右邊。網站每天早上才更新，還沒有這一場時按下去說明原因
+  function siteBtn() {
+    var m = state.model; if (!m || m.isNew) return '';
+    var saved = eventByKey(state.sel); if (!saved) return '';
+    var id = eventId(saved.date, saved.series);
     return state.site[id] === false
-      ? '<span class="site-link missing">網站上還沒有這一場（網站每天早上更新）</span>'
-      : '<a class="site-link" href="' + esc(siteUrl(saved)) + '" target="_blank" rel="noopener">在網站上看 ↗</a>';
+      ? '<button class="icon-btn site-btn missing" data-act="site-missing" aria-label="網站上還沒有這一場">' + I.ext + '</button>'
+      : '<a class="icon-btn site-btn" href="' + esc(siteUrl(saved)) + '" target="_blank" rel="noopener" aria-label="在網站上看這一場" title="在網站上看這一場">' + I.ext + '</a>';
   }
   function refreshSite() {
-    var el = app.querySelector('#b-event .site-link');
-    if (el && state.model) swap(el, siteLink(state.model, state.model.event));
+    var el = app.querySelector('.main-pane .bar .site-btn');
+    if (el && state.model) swap(el, siteBtn());
   }
+  // 分頁：基本資料／補充資料。分頁列跟著標題列固定在上方，捲到哪都切得回來
+  var MORE_ERR = { e: /共筆|宣傳|贊助|主題|系列/, t: /單位|網址|簡報|影片|授權|關鍵字/ };
+  function tabOfErr(kind, msg) { return MORE_ERR[kind].test(msg) ? 'more' : 'basic'; }
+  function tabsHtml(scope, kind, cur, filled, errs) {
+    var bad = { basic: false, more: false };
+    (errs || []).forEach(function (m) { bad[tabOfErr(kind, m)] = true; });
+    function b(v, label, extra) {
+      return '<button type="button" role="tab" data-act="tab-card" data-s="' + scope + '" data-v="' + v + '" aria-selected="' + (cur === v) + '">' + label + extra + (bad[v] ? '<span class="tab-dot" aria-label="有錯誤"></span>' : '') + '</button>';
+    }
+    return '<div class="tabs" role="tablist">' + b('basic', '基本資料', '') + b('more', '補充資料', filled ? '<span class="tab-n">' + filled + '</span>' : '') + '</div>';
+  }
+  function eventFilled(f) { return [f.theme, f.notes_url, f.sponsor, f.memo].filter(Boolean).length + (f.promotions.length ? 1 : 0) + (f.series !== 'AI Monday' ? 1 : 0); }
+  function talkFilled(f) { return (f.speakers.some(function (s) { return s.affiliation || s.url; }) ? 1 : 0) + [f.slides_url, f.video, f.license, f.keywords].filter(Boolean).length; }
   function eventBlock() {
     var m = state.model, e = m.event, errs = m.errs && m.errs.event;
     var when = [e.start_time && e.end_time ? e.start_time + '–' + e.end_time : '', e.format, e.venue].filter(Boolean).join('・');
-    var site = siteLink(m, e);
-    var summary = '<div class="row1"><span class="date">' + (validDateLike(e.date) ? md(e.date) : '還沒選日期') + '</span><span class="series">' + esc(e.series) + '</span><span class="' + chipClass(e.status) + '">' + esc(e.status || '未填狀態') + '</span></div>' +
-      (e.theme ? '<div class="theme">' + esc(e.theme) + '</div>' : '') + (when ? '<div class="meta">' + esc(when) + '</div>' : '') +
-      (e.promotions.length ? '<div class="meta">宣傳 ' + e.promotions.length + ' 則' + (e.sponsor ? '・贊助：' + esc(e.sponsor) : '') + '</div>' : e.sponsor ? '<div class="meta">贊助：' + esc(e.sponsor) + '</div>' : '');
     var changed = !m.isNew && JSON.stringify(e) !== m.orig.event;
-    var head = '<div class="block-head no-handle' + (m.eventOpen ? ' compact' : '') + '"><button class="summary" data-act="toggle-event" aria-expanded="' + m.eventOpen + '">' +
-      (m.eventOpen ? '<div class="t">場次資訊</div>' : '<div class="t" style="font-weight:400">' + summary + '</div>') + '</button>' +
-      '<button class="chev" data-act="toggle-event" aria-expanded="' + m.eventOpen + '" aria-label="' + (m.eventOpen ? '收合' : '展開編輯') + '場次資訊">' + I.chev + '</button></div>';
+    var badge = changed ? '<span class="badge">已修改</span>' : '';
+    var chev = '<button class="chev" data-act="toggle-event" aria-expanded="' + m.eventOpen + '" aria-label="' + (m.eventOpen ? '收合' : '展開編輯') + '場次資訊">' + I.chev + '</button>';
+    var head;
+    if (m.eventOpen) {
+      head = '<div class="sticky-head"><div class="block-head no-handle compact"><button class="summary" data-act="toggle-event"><div class="t">場次資訊' + badge + '</div></button>' + chev + '</div>' +
+        tabsHtml('e', 'e', m.eventTab || 'basic', eventFilled(e), errs) + '</div>';
+    } else {
+      // 日期與系列已經寫在上方標題列，卡片裡不再重複
+      var summary = '<div class="row1"><span class="' + chipClass(e.status) + ' chip-left">' + esc(e.status || '未填狀態') + '</span><span class="meta">' + esc(when || (validDateLike(e.date) ? '' : '還沒選日期')) + '</span>' + badge + '</div>' +
+        (e.theme ? '<div class="theme">' + esc(e.theme) + '</div>' : '') +
+        (e.promotions.length || e.sponsor ? '<div class="meta">' + [e.promotions.length ? '宣傳 ' + e.promotions.length + ' 則' : '', e.sponsor ? '贊助：' + esc(e.sponsor) : ''].filter(Boolean).join('・') + '</div>' : '');
+      head = '<div class="block-head no-handle"><button class="summary" data-act="toggle-event" aria-expanded="false"><div class="t" style="font-weight:400">' + summary + '</div></button>' + chev + '</div>';
+    }
     var body = m.eventOpen ? '<div class="block-body">' + errList(errs) + eventFieldsHtml() + '</div>' : (errs && errs.length ? '<div class="block-body">' + errList(errs) + '</div>' : '');
-    return '<div class="block' + (errs && errs.length ? ' bad' : '') + '" id="b-event">' + head +
-      (site || changed ? '<div style="padding:0 14px 10px">' + (changed ? '<span class="badge" style="margin-left:0">已修改</span> ' : '') + site + '</div>' : '') + body + '</div>';
+    return '<div class="block' + (errs && errs.length ? ' bad' : '') + '" id="b-event">' + head + body + '</div>';
   }
 
   function talkBlock(t, i) {
@@ -517,11 +544,12 @@
       ? '<button class="restore" data-act="restore" data-t="' + t.uid + '">復原</button>'
       : '<button class="chev" data-act="toggle-talk" data-t="' + t.uid + '" aria-expanded="' + t.open + '" aria-label="' + (t.open ? '收合' : '展開編輯') + '">' + I.chev + '</button>';
     var opened = t.open && !t.deleted;
-    // 展開時，標題列只留「講題 N」：講題、講者下面的欄位就看得到，不用再寫一次（省下的高度讓一個講題在手機上一屏看完）
+    // 展開時，標題列縮成一行「講題 N・講題」並固定在上方：捲到下面時還知道自己在改哪一個，分頁也切得回來
     var head = opened
-      ? '<div class="block-head compact">' + order +
-        '<button class="summary" data-act="toggle-talk" data-t="' + t.uid + '"><div class="t">講題 ' + (i + 1) + (state1 ? '<span class="badge">' + state1 + '</span>' : '') + '</div></button>' +
-        '<span class="head-tools"><button class="remove" data-act="remove-talk" data-t="' + t.uid + '">' + (t.ref ? '刪除' : '拿掉') + '</button>' + right + '</span></div>'
+      ? '<div class="sticky-head"><div class="block-head compact">' + order +
+        '<button class="summary" data-act="toggle-talk" data-t="' + t.uid + '"><div class="t one-line">講題 ' + (i + 1) + (d.title ? '・' + esc(d.title) : '') + '</div></button>' +
+        '<span class="head-tools">' + (state1 ? '<span class="badge">' + state1 + '</span>' : '') + '<button class="remove" data-act="remove-talk" data-t="' + t.uid + '">' + (t.ref ? '刪除' : '拿掉') + '</button>' + right + '</span></div>' +
+        tabsHtml(t.uid, 't', t.tab || 'basic', talkFilled(d), errs) + '</div>'
       : '<div class="block-head">' + order +
         '<button class="summary" data-act="toggle-talk" data-t="' + t.uid + '"' + (t.deleted ? ' disabled' : '') + '><div class="t">' + esc(title) + (state1 ? '<span class="badge">' + state1 + '</span>' : '') + (t.deleted ? '<span class="badge">儲存時刪除</span>' : '') + '</div>' +
         '<div class="meta">' + esc(meta) + '</div></button>' + right + '</div>';
@@ -544,13 +572,8 @@
       : '<input' + attrs + ' type="' + (opt.type || 'text') + '" value="' + esc(value) + '"' + (opt.inputmode ? ' inputmode="' + opt.inputmode + '"' : '') + (opt.placeholder ? ' placeholder="' + esc(opt.placeholder) + '"' : '') + ' autocomplete="off">';
     return '<div class="field"><label for="' + id + '">' + esc(label) + '</label>' + input + (opt.hint ? '<div class="hint">' + esc(opt.hint) + '</div>' : '') + '</div>';
   }
-  // 第二層的開關：收起來時也寫出裡面已經填了幾項，資料不會因為藏起來就像不存在
-  function moreToggle(act, uid, open, label, filled) {
-    return '<button type="button" class="more' + (open ? ' open' : '') + '" data-act="' + act + '"' + (uid ? ' data-t="' + uid + '"' : '') + ' aria-expanded="' + open + '">' +
-      '<span>' + (open ? '收起' : '更多：') + (open ? '' : esc(label)) + (filled && !open ? '<span class="filled">已填 ' + filled + ' 項</span>' : '') + '</span>' + I.chev + '</button>';
-  }
-  // 第一層：講座前就要知道的（日期、狀態、時間、形式）。地點與會議網址依形式才出現
-  // 第二層：比較少動的（系列、主題、共筆、宣傳、贊助、備註）
+  // 基本資料：講座前就要知道的（日期、狀態、時間、形式）。地點與會議網址依形式才出現
+  // 補充資料：比較少動的（系列、主題、共筆、宣傳、贊助、備註）
   function eventFieldsHtml() {
     var m = state.model, f = m.event, o = state.boot.options;
     var other = m.otherSeries || (f.series !== '' && o.series.indexOf(f.series) < 0);
@@ -562,51 +585,42 @@
         '<textarea class="short" data-s="e" data-list="promotions" data-i="' + i + '" rows="1" aria-label="宣傳內容" placeholder="例如：1/9 g0v 黑客松，報名網址…">' + esc(p) + '</textarea>' +
         '<button type="button" class="x" data-act="rm-promo" data-i="' + i + '" aria-label="移除這則宣傳">' + I.x + '</button></div>';
     }).join('');
-    var filled = [f.theme, f.notes_url, f.sponsor, f.memo].filter(Boolean).length + (f.promotions.length ? 1 : 0) + (f.series !== 'AI Monday' ? 1 : 0);
-    var tier1 = text('e', 'date', '日期', f.date, { type: 'date' }) +
+    if ((m.eventTab || 'basic') === 'basic') return text('e', 'date', '日期', f.date, { type: 'date' }) +
       '<div class="field"><span class="label">狀態</span>' + chips('e', 'status', o.status, f.status) + '</div>' +
       '<div class="two">' + text('e', 'start_time', '開始', f.start_time, { type: 'time' }) + text('e', 'end_time', '結束', f.end_time, { type: 'time' }) + '</div>' +
       '<div class="field"><span class="label">形式</span>' + chips('e', 'format', o.formats, f.format) + '</div>' +
       (needVenue ? text('e', 'venue', '地點', f.venue, { placeholder: '場地名稱與地址' }) : '') +
       (needMeet ? text('e', 'meeting_url', '線上會議網址（不公開）', f.meeting_url, { type: 'url', inputmode: 'url', placeholder: 'https://' }) : '');
-    var tier2 = !m.eventMore ? '' :
-      '<div class="field"><span class="label">系列</span>' + chips('e', 'series', o.series.concat(['其他']), other ? '其他' : f.series) +
+    return '<div class="field"><span class="label">系列</span>' + chips('e', 'series', o.series.concat(['其他']), other ? '其他' : f.series) +
       (other ? '<input style="margin-top:8px" data-s="e" data-f="series" type="text" value="' + esc(f.series) + '" placeholder="系列名稱" aria-label="系列名稱" autocomplete="off">' : '') + '</div>' +
       text('e', 'theme', '場次主題', f.theme, { area: true, short: true, placeholder: '主題場才需要填' }) +
       text('e', 'notes_url', '共筆', f.notes_url, { type: 'url', inputmode: 'url', placeholder: 'https://' }) +
       '<div class="field"><span class="label">宣傳事項</span><div id="promo-list">' + promos + '</div><button type="button" class="add-link" data-act="add-promo">＋ 加一則宣傳</button></div>' +
       text('e', 'sponsor', '贊助單位', f.sponsor, { placeholder: '網站會顯示「感謝 ○○ 贊助」' }) +
       text('e', 'memo', '備註（只有試算表看得到）', f.memo, { area: true, short: true });
-    return tier1 + moreToggle('more-event', null, !!m.eventMore, '主題、共筆、宣傳、贊助等', filled) + (tier2 ? '<div class="tier2">' + tier2 + '</div>' : '');
   }
-  // 第一層：排講座時就要填的（講題、簡介、講者、長度）
-  // 第二層：講座後才補、或比較少用的（單位、網址、簡報、影片、授權、關鍵字）
+  // 基本資料：排講座時就要填的（講題、簡介、講者、長度）
+  // 補充資料：講座後才補、或比較少用的（單位、網址、簡報、影片、授權、關鍵字）
   function talkFieldsHtml(t) {
     var f = t.data, o = state.boot.options, u = t.uid;
     var names = f.speakers.map(function (s, i) {
       return '<div class="prow"><input type="text" data-s="' + u + '" data-sp="name" data-i="' + i + '" value="' + esc(s.name) + '" placeholder="名字" aria-label="第 ' + (i + 1) + ' 位講者" autocomplete="off">' +
         (f.speakers.length > 1 ? '<button type="button" class="x" data-act="rm-speaker" data-t="' + u + '" data-i="' + i + '" aria-label="移除這位講者">' + I.x + '</button>' : '') + '</div>';
     }).join('');
-    var tier1 = text(u, 'title', '講題', f.title, { area: true, short: true, placeholder: '問答時間寫 QA；整張留空＝預留空位' }) +
+    if ((t.tab || 'basic') === 'basic') return text(u, 'title', '講題', f.title, { area: true, short: true, placeholder: '問答時間寫 QA；整張留空＝預留空位' }) +
       text(u, 'description', '簡介', f.description, { area: true, rows: 3 }) +
       '<div class="field"><span class="label">講者</span>' + names + '<button type="button" class="add-link" data-act="add-speaker" data-t="' + u + '">＋ 加一位講者</button></div>' +
       '<div class="field inline"><label for="f-' + u + '-duration_min">時間長度</label><input id="f-' + u + '-duration_min" data-s="' + u + '" data-f="duration_min" type="number" inputmode="numeric" value="' + esc(f.duration_min) + '" autocomplete="off"><span>分鐘</span></div>';
-    var spFilled = f.speakers.some(function (s) { return s.affiliation || s.url; }) ? 1 : 0;
-    var filled = spFilled + [f.slides_url, f.video, f.license, f.keywords].filter(Boolean).length;
-    var tier2 = '';
-    if (t.more) {
-      var detail = f.speakers.map(function (s, i) {
+    var detail = f.speakers.map(function (s, i) {
         return '<div class="group"><div class="group-head"><span>' + esc(s.name || '第 ' + (i + 1) + ' 位講者') + '</span></div>' +
           '<input type="text" data-s="' + u + '" data-sp="affiliation" data-i="' + i + '" value="' + esc(s.affiliation) + '" placeholder="單位（可以接單位官網）" aria-label="講者單位" autocomplete="off">' +
           '<input type="url" inputmode="url" data-s="' + u + '" data-sp="url" data-i="' + i + '" value="' + esc(s.url) + '" placeholder="個人網址" aria-label="講者網址" autocomplete="off"></div>';
       }).join('');
-      tier2 = '<div class="field"><span class="label">講者單位與網址</span>' + detail + '</div>' +
+    return '<div class="field"><span class="label">講者單位與網址</span>' + detail + '</div>' +
         text(u, 'slides_url', '簡報', f.slides_url, { type: 'url', inputmode: 'url', placeholder: 'https://' }) +
         '<div class="field"><span class="label">錄影授權</span>' + chips(u, 'license', o.licenses, f.license) + '</div>' +
         (f.license === '無錄影' ? '' : text(u, 'video', '影片', f.video, { type: 'url', inputmode: 'url', placeholder: 'YouTube 網址，可以帶時間點' })) +
         text(u, 'keywords', '關鍵字', f.keywords, { placeholder: '用頓號分隔，例如：地端模型、醫療' });
-    }
-    return tier1 + moreToggle('more-talk', u, !!t.more, '單位、簡報、影片、授權等', filled) + (tier2 ? '<div class="tier2">' + tier2 + '</div>' : '');
   }
 
   // ---------- 重畫 ----------
@@ -687,11 +701,13 @@
     // 跟伺服器同一份規則（lib.js），填錯當下就知道
     var others = state.data.events.filter(function (e) { return !m.eventRef || e.ref.row !== m.eventRef.row; });
     var errs = { event: validateEvent(m.event, others), talks: {} }, first = null;
-    if (errs.event.length) { m.eventOpen = true; m.eventMore = m.eventMore || errs.event.some(function (e) { return /共筆|宣傳|贊助|主題|系列/.test(e); }); first = 'b-event'; }
+    // 有錯的卡片自動展開，並切到有錯的那個分頁（兩個分頁都有錯就先看基本資料）
+    function errTab(kind, list) { return list.some(function (x) { return tabOfErr(kind, x) === 'basic'; }) ? 'basic' : 'more'; }
+    if (errs.event.length) { m.eventOpen = true; m.eventTab = errTab('e', errs.event); first = 'b-event'; }
     live.forEach(function (t) {
       var p = talkPayload(t.data);
       var e = talkIsEmpty(p) ? [] : validateTalk(p);
-      if (e.length) { errs.talks[t.uid] = e; t.open = true; t.more = t.more || e.some(function (x) { return /單位|網址|簡報|影片|授權|關鍵字/.test(x); }); first = first || 'b-' + t.uid; }
+      if (e.length) { errs.talks[t.uid] = e; t.open = true; t.tab = errTab('t', e); first = first || 'b-' + t.uid; }
     });
     if (first) { m.errs = errs; state.errors = null; render(); scrollTo(first); return; }
     m.errs = null; state.busy = true; state.errors = null; render();
@@ -754,8 +770,8 @@
   function refreshChrome() {
     var m = state.model;
     swap(app.querySelector('.main-pane .foot'), foot());
-    swap(app.querySelector('#b-event > .block-head'), eventBlock(), '.block-head');
-    m.talks.forEach(function (t, i) { swap(app.querySelector('#b-' + t.uid + ' > .block-head'), talkBlock(t, i), '.block-head'); });
+    swap(app.querySelector('#b-event > .block-head, #b-event > .sticky-head'), eventBlock(), '.block-head, .sticky-head');
+    m.talks.forEach(function (t, i) { swap(app.querySelector('#b-' + t.uid + ' > .block-head, #b-' + t.uid + ' > .sticky-head'), talkBlock(t, i), '.block-head, .sticky-head'); });
   }
 
   app.addEventListener('click', function (ev) {
@@ -783,8 +799,8 @@
       case 'open': if (b.dataset.key !== state.sel || !state.mode) leave(function () { openEvent(b.dataset.key); }); break;
       case 'new-event': leave(newEvent); break;
       case 'toggle-event': state.model.eventOpen = !state.model.eventOpen; render(); break;
-      case 'more-event': state.model.eventMore = !state.model.eventMore; render(); break;
-      case 'more-talk': t.more = !t.more; render(); break;
+      case 'tab-card': if (b.dataset.s === 'e') state.model.eventTab = b.dataset.v; else talkByUid(b.dataset.s).tab = b.dataset.v; render(); break;
+      case 'site-missing': toast('網站上還沒有這一場，網站每天早上更新'); break;
       case 'toggle-talk': if (t && !t.deleted) { t.open = !t.open; render(); } break;
       case 'add-talk': {
         var nt = { uid: ++uidSeq, ref: null, data: blankTalk(), open: true, deleted: false };
