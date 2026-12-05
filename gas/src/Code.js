@@ -156,6 +156,7 @@ function embedded_(mode) {
   t.boot = JSON.stringify(boot).replace(/</g, '\\u003c');
   t.debug = false;
   t.sidebar = JSON.stringify(mode);
+  t.key = JSON.stringify(''); // 試算表裡用的是登入的 Google 帳號，不用編輯者連結碼
   return t.evaluate().setTitle('AI Monday 編輯器');
 }
 function showSidebar() { requireUser_(); SpreadsheetApp.getUi().showSidebar(embedded_('sidebar')); }

@@ -93,3 +93,15 @@ test('用 Google 帳號登入（網頁版、側邊欄）：當作管理者', () 
   const c = authCtx({ email: 'someone@example.org', editors: EDITORS });
   assert.equal(c.api_editors().me, 'someone@example.org');
 });
+
+test('Index.html 用到的樣板變數，每個產生頁面的地方都有設定', () => {
+  const html = fs.readFileSync(new URL('../src/Index.html', import.meta.url), 'utf8');
+  const code = fs.readFileSync(new URL('../src/Code.js', import.meta.url), 'utf8');
+  const vars = [...new Set([...html.matchAll(/<\?!?=\s*(\w+)\s*\?>/g)].map((m) => m[1]))];
+  // 產生頁面的函式：用 createTemplateFromFile('Index') 的那些
+  const makers = [...code.matchAll(/function (\w+)\([^)]*\) \{\n(?:(?!\nfunction )[\s\S])*?createTemplateFromFile\('Index'\)(?:(?!\nfunction )[\s\S])*?\n\}/g)];
+  assert.ok(makers.length >= 2, '找得到產生頁面的函式');
+  for (const m of makers) {
+    for (const v of vars) assert.match(m[0], new RegExp('t\\.' + v + '\\s*='), `${m[1]} 沒有設定 ${v}`);
+  }
+});
