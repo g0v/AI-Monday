@@ -68,7 +68,7 @@
 
   .bar { height: var(--bar); flex: none; display: flex; align-items: center; gap: 4px; padding: 0 8px; background: var(--surface); border-bottom: 1px solid var(--line); }
   .brand { display: flex; align-items: center; gap: 8px; letter-spacing: -.01em; }
-  .brand .mark { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: var(--r-sm); background: var(--accent); color: #fff; font: 600 12.8px/1 ui-monospace, 'SFMono-Regular', Menlo, monospace; }
+  .brand .logo { width: 28px; height: 28px; flex: none; }
   @media (max-width: 359px) { .bar h1 .t-series { display: none; } }
   .bar h1 { flex: 1; margin: 0 4px; font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .icon-btn { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border: 0; background: none; border-radius: var(--r-sm); color: var(--muted); }
@@ -305,6 +305,8 @@
     reload: '<svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 11-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>',
     chev: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
     x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    // AI Monday 標誌：月曆頁（每月一次的週一），AI 在頁頂下方空白區塊的正中心（量過墨跡範圍調的位置）
+    logo: '<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect x="1.5" y="3.5" width="29" height="27" rx="6" fill="var(--surface)" stroke="var(--accent)" stroke-width="3"/><path d="M1.5 9.5a6 6 0 0 1 6-6h17a6 6 0 0 1 6 6v2h-29z" fill="var(--accent)"/><rect x="9" y="1" width="3" height="6" rx="1.5" fill="var(--accent)"/><rect x="20" y="1" width="3" height="6" rx="1.5" fill="var(--accent)"/><text x="16.4" y="24.05" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="700" fill="var(--accent)" text-anchor="middle">AI</text></svg>',
     people: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 010 6.8M18 14.8c1.9.7 3.1 2.4 3.5 5.2"/></svg>',
     trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3"/></svg>',
     ext: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/></svg>',
@@ -559,7 +561,7 @@
     // 試算表裡（側邊欄、浮動視窗）Google 自己的標題列已經寫著「AI Monday 編輯器」，這裡不再重複，只留按鈕
     // 跟網站同一個 logo：藍底「AI」方塊＋Monday。試算表裡 Google 的標題列已經寫了「編輯器」，這裡不重複
     // 試算表裡只留 logo：Google 的標題列已經寫著「AI Monday 編輯器」
-    var head = '<header class="bar"><h1 class="brand"' + (SIDEBAR ? ' aria-label="AI Monday 編輯器"' : '') + '><span class="mark" aria-hidden="true">AI</span>' + (SIDEBAR ? '' : 'Monday 編輯器') + '</h1>' + sizeTools() + people + sheet +
+    var head = '<header class="bar"><h1 class="brand"' + (SIDEBAR ? ' aria-label="AI Monday 編輯器"' : '') + '>' + I.logo + (SIDEBAR ? '' : 'AI Monday 編輯器') + '</h1>' + sizeTools() + people + sheet +
       '<button class="icon-btn theme-btn" data-act="theme" aria-label="切換深色／淺色">' + I.theme + '</button>' +
       '<button class="icon-btn' + (state.refreshing ? ' spin' : '') + '" data-act="refresh" aria-label="從試算表重新讀取">' + I.reload + '</button></header>';
     var body;
