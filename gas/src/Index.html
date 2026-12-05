@@ -44,6 +44,12 @@
   .pane-body { flex: 1; overflow-y: auto; overflow-x: clip; scrollbar-gutter: stable; overscroll-behavior: contain; }
   .pane-inner { max-width: 720px; margin: 0 auto; padding: 12px 16px 24px; }
   .shell[data-mode=""] .main-pane { display: none; }
+  /* 試算表側邊欄：只有右邊那欄，跟著選到的儲存格切換 */
+  :root.sidebar .shell { grid-template-columns: minmax(0, 1fr) !important; }
+  :root.sidebar .list-pane { display: none !important; }
+  :root.sidebar .main-pane { display: flex !important; }
+  :root.sidebar .back-list { display: none; }
+  .follow-note { font-size: 12.5px; color: var(--muted); text-align: center; padding: 6px 12px; background: var(--mark); }
   .shell:not([data-mode=""]) .list-pane { display: none; }
   @media (min-width: 960px) {
     .shell { grid-template-columns: 380px 1fr; }
@@ -273,6 +279,7 @@
 <script>
   window.__BOOT = <?!= boot ?>;
   window.__DEBUG = <?!= debug ?>;
+  window.__SIDEBAR = <?!= sidebar ?>;
 </script>
 <script>
 (function () {
@@ -296,6 +303,8 @@
   var wide = window.matchMedia('(min-width: 960px)');
   // 拖拉用 SortableJS（cdnjs）。載不到就退回上下箭頭，功能不會消失
   var canDrag = typeof Sortable !== 'undefined';
+  var SIDEBAR = !!window.__SIDEBAR;
+  if (SIDEBAR) document.documentElement.classList.add('sidebar');
   var state = {
     boot: null, data: null, sel: null, mode: '', list: 'next', q: '', // list：next 接下來／past 過去／review 待確認
     review: null,     // 審核頁：{ row: 講題在試算表的列號, decisions: { 待確認表列號: { taken, value, edited, editing, draft } } }
@@ -560,13 +569,15 @@
   function mainPane() {
     if (state.mode === 'review') return reviewPane();
     if (!state.mode || !state.model) {
-      return '<section class="pane main-pane"><header class="bar"><h1></h1></header><div class="pane-body"><div class="placeholder-main">' + (state.data ? (state.list === 'review' ? '沒有等待確認的修改' : '從左邊選一場') : '') + '</div></div></section>';
+      var empty = SIDEBAR ? '在 rundown、場次或講題表點一格，<br>這裡就會打開那一場' : state.list === 'review' ? '沒有等待確認的修改' : '從左邊選一場';
+      return '<section class="pane main-pane"><header class="bar"><h1>' + (SIDEBAR ? 'AI Monday 編輯器' : '') + '</h1></header><div class="pane-body"><div class="placeholder-main" style="text-align:center;padding:16px">' + (state.data ? empty : '') + '</div></div></section>';
     }
     var m = state.model, ev = m.event;
     var title = m.isNew ? '新增場次' : (validDateLike(ev.date) ? md(ev.date) + ' ' + ev.series : '場次');
     var bar = '<header class="bar"><button class="icon-btn back-list" data-act="back" aria-label="返回">' + I.back + '</button><h1>' + esc(title) + '</h1>' + siteBtn() +
       (m.isNew ? '' : '<button class="icon-btn" data-act="ask-delete-event" aria-label="刪除這一場" title="刪除這一場">' + I.trash + '</button>') + '</header>';
     var top = state.errors ? '<div class="errors" role="alert">' + esc(state.errors) + (state.stale ? '<br><button data-act="reload">放棄我的修改，重新讀取</button>' : '') + '</div>' : '';
+    if (SIDEBAR && state.held) top = '<div class="follow-note">你選了別的場次；這場有修改還沒存，存完才會跟著切換</div>' + top;
     var talks = m.talks.map(talkBlock).join('');
     var inner = top + eventBlock() +
       '<div class="section-title">講題（照上台順序' + (canDrag && m.talks.length > 1 ? '，按住左邊拖拉調整' : '') + '）</div>' +
@@ -1246,6 +1257,32 @@
       ev.preventDefault(); if (!state.busy && (state.model.isNew || changes(state.model).n)) save();
     }
   });
+
+  // ---------- 側邊欄：跟著試算表裡選到的儲存格 ----------
+  var lastSel = '';
+  function follow(sel) {
+    if (!sel || !state.data) return;
+    var sig = JSON.stringify(sel);
+    if (sig === lastSel && !state.held) return;
+    lastSel = sig;
+    if (!eventByKey(sel.key)) return;
+    var sameEvent = state.mode === 'event' && state.sel === sel.key;
+    if (!sameEvent) {
+      // 有沒存的修改就不切：先提醒，存完（或放棄）之後下一次輪詢就會跟上
+      if (needsGuard()) { if (!state.held) { state.held = true; render(); } return; }
+      state.held = false; openEvent(sel.key, false);
+    } else if (state.held) { state.held = false; render(); }
+    if (sel.kind === 'talk' && state.model) {
+      var t = state.model.talks[sel.i];
+      if (t && !t.open && !t.deleted) openOnly(t.uid);
+    } else if (sel.kind === 'event' && state.model && !sameEvent) openOnly('e');
+  }
+  if (SIDEBAR) {
+    setInterval(function () {
+      if (document.visibilityState !== 'visible' || state.busy) return;
+      try { google.script.run.withSuccessHandler(follow).withFailureHandler(function () {}).api_selection(); } catch (e) {}
+    }, 1500);
+  }
 
   // ---------- 開頁 ----------
   function start(b) {

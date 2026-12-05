@@ -26,9 +26,51 @@ function doGet(e) {
   // 直接嵌進 <script>：先把 < 跳脫，內容裡出現 </script> 也不會提早結束
   t.boot = JSON.stringify(boot).replace(/</g, '\\u003c');
   t.debug = !!(e && e.parameter && e.parameter.debug);
+  t.sidebar = false;
   return t.evaluate()
     .setTitle('AI Monday 編輯器')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover');
+}
+
+// ---------- 試算表側邊欄（只在附著於試算表的指令碼裡有作用，見 gas-bound/） ----------
+// Google 不允許「點儲存格就自動開側邊欄」（點選觸發的程式沒有權限開視窗），
+// 所以從選單開一次；開著的側邊欄每隔一下問 api_selection，跟著選到的那一場、那個講題切換
+function onOpen() {
+  try { SpreadsheetApp.getUi().createMenu('AI Monday').addItem('開啟編輯側邊欄', 'showSidebar').addToUi(); } catch (e) { /* 網頁應用程式裡沒有 UI，略過 */ }
+}
+function showSidebar() {
+  var t = HtmlService.createTemplateFromFile('Index');
+  var boot;
+  try { boot = api_bootstrap(); } catch (err) { boot = { error: String(err.message || err) }; }
+  t.boot = JSON.stringify(boot).replace(/</g, '\\u003c');
+  t.debug = false;
+  t.sidebar = true;
+  SpreadsheetApp.getUi().showSidebar(t.evaluate().setTitle('AI Monday 編輯器'));
+}
+// 目前選到的儲存格對應什麼：{ kind: 'event'|'talk', key: 場次代號, i: 這場的第幾個講題 }，對不到就是 null
+function api_selection() {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet(), row = sh.getActiveRange().getRow(), name = sh.getName();
+  if (row < 2) return null;
+  if (name === SHEET_RUNDOWN) {
+    var v = sh.getRange(row, RUNDOWN_HEADER.length + 1).getDisplayValue();
+    try { var m = JSON.parse(v); return m.kind === 'promo' ? { kind: 'event', key: m.key } : m; } catch (e) { return null; }
+  }
+  var header = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0];
+  if (name === SHEET_EVENTS) {
+    var kc = headerIndex(header, EVENT_COLS).key;
+    var key = kc >= 0 ? sh.getRange(row, kc + 1).getDisplayValue() : '';
+    return key ? { kind: 'event', key: key } : null;
+  }
+  if (name === SHEET_TALKS) {
+    var ec = headerIndex(header, TALK_COLS).event_key;
+    if (ec < 0) return null;
+    var keys = sh.getRange(2, ec + 1, row - 1, 1).getDisplayValues().map(function (r) { return r[0]; });
+    var k = keys[keys.length - 1];
+    if (!k) return null;
+    // 這場的第幾個講題＝這一列以上、同一場的列數（預留的空位也算，跟編輯器裡的順序一致）
+    return { kind: 'talk', key: k, i: keys.filter(function (x) { return x === k; }).length - 1 };
+  }
+  return null;
 }
 
 // 給 Index.html 的 <?!= include_('LibClient') ?> 用

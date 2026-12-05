@@ -33,7 +33,8 @@ const html = src('../src/Index.html')
   .replace('<meta charset="utf-8">', '<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">')
   .replace("<?!= include_('LibClient') ?>", () => inject)
   .replace('<?!= boot ?>', 'null') // 不預先帶資料：順便看得到 skeleton
-  .replace('<?!= debug ?>', 'true');
+  .replace('<?!= debug ?>', 'true')
+  .replace('<?!= sidebar ?>', process.env.AIMONDAY_SIDEBAR ? 'true' : 'false');
 if (html.includes('<?')) throw new Error('還有沒替換的 scriptlet');
 fs.writeFileSync(out, html);
 console.log(`✓ ${out}（${events.length - 1} 場、${talks.length - 1} 列講題）`);

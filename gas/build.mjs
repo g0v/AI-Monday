@@ -7,4 +7,12 @@ const client = `<!-- 由 gas/build.mjs 從 gas/src/lib.js 產生，不要直接�
 fs.writeFileSync(new URL('./src/LibClient.html', import.meta.url), client);
 fs.writeFileSync(new URL('../gas-speaker/src/LibClient.html', import.meta.url), client);
 fs.writeFileSync(new URL('../gas-speaker/src/lib.js', import.meta.url), `// 由 gas/build.mjs 從 gas/src/lib.js 複製，不要直接改\n${lib}`);
-console.log('✓ gas/src/LibClient.html、gas-speaker/src/{lib.js,LibClient.html}');
+// 試算表側邊欄（gas-bound）：跟編輯器同一份程式，只換設定檔與 appsscript.json
+const bound = new URL('../gas-bound/', import.meta.url);
+if (fs.existsSync(bound)) {
+  fs.mkdirSync(new URL('src/', bound), { recursive: true });
+  for (const f of ['Code.js', 'Index.html', 'lib.js', 'LibClient.html']) fs.copyFileSync(new URL('./src/' + f, import.meta.url), new URL('src/' + f, bound));
+  fs.copyFileSync(new URL('appsscript.json', bound), new URL('src/appsscript.json', bound));
+  if (fs.existsSync(new URL('Config.js', bound))) fs.copyFileSync(new URL('Config.js', bound), new URL('src/Config.js', bound));
+}
+console.log('✓ gas/src/LibClient.html、gas-speaker/src/{lib.js,LibClient.html}、gas-bound/src/');

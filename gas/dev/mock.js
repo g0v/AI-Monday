@@ -94,6 +94,8 @@
       (p.decisions || []).forEach(function (d) { var x = pend.filter(function (q) { return q.row === d.row && q.code === p.code && q.status === '待確認'; })[0]; if (x) x.status = d.taken ? '已採用' : '不採用'; });
       return fresh();
     },
+    // 側邊欄：測試時用 window.__SEL 假裝選到某一格
+    api_selection: function () { return window.__SEL || null; },
     api_rebuildRundown: function () { return { ms: 0 }; },
   };
 
