@@ -34,7 +34,7 @@ const html = src('../src/Index.html')
   .replace("<?!= include_('LibClient') ?>", () => inject)
   .replace('<?!= boot ?>', 'null') // 不預先帶資料：順便看得到 skeleton
   .replace('<?!= debug ?>', 'true')
-  .replace('<?!= sidebar ?>', process.env.AIMONDAY_SIDEBAR ? 'true' : 'false');
+  .replace('<?!= sidebar ?>', process.env.AIMONDAY_SIDEBAR ? JSON.stringify(process.env.AIMONDAY_SIDEBAR === 'dialog' ? 'dialog' : 'sidebar') : 'false');
 if (html.includes('<?')) throw new Error('還有沒替換的 scriptlet');
 fs.writeFileSync(out, html);
 console.log(`✓ ${out}（${events.length - 1} 場、${talks.length - 1} 列講題）`);

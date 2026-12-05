@@ -26,7 +26,7 @@ function doGet(e) {
   // 直接嵌進 <script>：先把 < 跳脫，內容裡出現 </script> 也不會提早結束
   t.boot = JSON.stringify(boot).replace(/</g, '\\u003c');
   t.debug = !!(e && e.parameter && e.parameter.debug);
-  t.sidebar = false;
+  t.sidebar = 'false';
   return t.evaluate()
     .setTitle('AI Monday 編輯器')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover');
@@ -39,19 +39,23 @@ function onOpen() {
   try {
     SpreadsheetApp.getUi().createMenu('AI Monday')
       .addItem('開啟編輯側邊欄', 'showSidebar')
+      .addItem('開啟編輯視窗（可以調大小）', 'showDialog') // 側邊欄固定 300px 寬，嫌窄就用浮動視窗
       .addItem('重新產生 rundown', 'rebuildRundown') // 平常是存檔後才重新產生
       .addToUi();
   } catch (e) { /* 網頁應用程式裡沒有 UI，略過 */ }
 }
-function showSidebar() {
+function embedded_(mode) {
   var t = HtmlService.createTemplateFromFile('Index');
   var boot;
   try { boot = api_bootstrap(); } catch (err) { boot = { error: String(err.message || err) }; }
   t.boot = JSON.stringify(boot).replace(/</g, '\\u003c');
   t.debug = false;
-  t.sidebar = true;
-  SpreadsheetApp.getUi().showSidebar(t.evaluate().setTitle('AI Monday 編輯器'));
+  t.sidebar = JSON.stringify(mode);
+  return t.evaluate().setTitle('AI Monday 編輯器');
 }
+function showSidebar() { SpreadsheetApp.getUi().showSidebar(embedded_('sidebar')); }
+// 浮動視窗：不擋試算表操作、可以拖著移動；大小由視窗裡的「窄／中／寬」按鈕用 google.script.host.setWidth 改
+function showDialog() { SpreadsheetApp.getUi().showModelessDialog(embedded_('dialog').setWidth(560).setHeight(760), 'AI Monday 編輯器'); }
 // 目前選到的儲存格對應什麼：{ kind: 'event'|'talk', key: 場次代號, i: 這場的第幾個講題 }，對不到就是 null
 function api_selection() {
   var sh = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet(), row = sh.getActiveRange().getRow(), name = sh.getName();
