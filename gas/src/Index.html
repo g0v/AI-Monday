@@ -44,11 +44,7 @@
   .pane-body { flex: 1; overflow-y: auto; overflow-x: clip; scrollbar-gutter: stable; overscroll-behavior: contain; }
   .pane-inner { max-width: 720px; margin: 0 auto; padding: 12px 16px 24px; }
   .shell[data-mode=""] .main-pane { display: none; }
-  /* 試算表側邊欄：只有右邊那欄，跟著選到的儲存格切換 */
-  :root.sidebar .shell { grid-template-columns: minmax(0, 1fr) !important; }
-  :root.sidebar .list-pane { display: none !important; }
-  :root.sidebar .main-pane { display: flex !important; }
-  :root.sidebar .back-list { display: none; }
+  /* 試算表裡（側邊欄、浮動視窗）跟登入版同一個介面：窄的時候一次一欄，浮動視窗開到「寬」就左右兩欄 */
   .sizes { display: inline-flex; gap: 2px; background: var(--line); border-radius: 8px; padding: 2px; margin-right: 2px; flex: none; }
   .sizes button { border: 0; background: none; border-radius: 6px; height: 30px; min-width: 32px; font-size: 13px; color: var(--muted); }
   .sizes button[aria-pressed="true"] { background: var(--surface); color: var(--text); font-weight: 600; }
@@ -92,7 +88,7 @@
   .primary:disabled { background: var(--line); color: var(--muted); cursor: default; }
   .primary.busy, .primary.busy:disabled { background: var(--accent); color: var(--on-accent); opacity: .85; display: inline-flex; align-items: center; justify-content: center; gap: 10px; }
   .spinner { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; }
-  .main-pane { position: relative; }
+  .main-pane, .list-pane { position: relative; }
   .progress { position: absolute; left: 0; right: 0; top: var(--bar); height: 3px; z-index: 6; overflow: hidden; background: var(--accent-soft); }
   .progress::after { content: ''; position: absolute; top: 0; bottom: 0; width: 40%; background: var(--accent); animation: slide 1.1s ease-in-out infinite; }
   @keyframes slide { from { left: -40%; } to { left: 100%; } }
@@ -253,7 +249,8 @@
   .sp-badge { background: var(--mark); }
   .link-url { font-size: 12.5px; margin-bottom: 8px; }
   .seg3 { grid-template-columns: 1fr 1fr 1fr; }
-  .seg-n { margin-left: 6px; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--mark); color: var(--text); font-size: 12px; font-weight: 600; display: inline-grid; place-items: center; }
+  .seg button { white-space: nowrap; display: flex; align-items: center; justify-content: center; padding: 0 4px; min-width: 0; }
+  .seg-n { margin-left: 4px; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--mark); color: var(--text); font-size: 12px; font-weight: 600; display: inline-grid; place-items: center; }
   .rv-chip { background: var(--mark); color: var(--text); }
   .review-link { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--mark); border-radius: var(--r-md); padding: 8px 8px 8px 12px; margin: 12px 0 4px; font-size: 14px; }
   .rv-edit { display: grid; gap: 6px; }
@@ -320,7 +317,7 @@
   // 嵌在試算表裡：'sidebar'（側邊欄，固定 300px）或 'dialog'（浮動視窗，可以換大小）
   var EMBED = window.__SIDEBAR || '', SIDEBAR = !!EMBED;
   if (SIDEBAR) document.documentElement.classList.add('sidebar');
-  var SIZES = { s: [420, 640], m: [560, 760], l: [760, 820] };
+  var SIZES = { s: [420, 680], m: [600, 780], l: [980, 820] }; // 「寬」超過 960px，會變成左右兩欄
   function setSize(k) {
     try { google.script.host.setWidth(SIZES[k][0]); google.script.host.setHeight(SIZES[k][1]); } catch (e) {}
     try { localStorage.setItem('dialogSize', k); } catch (e) {}
@@ -552,9 +549,9 @@
     return html + (year ? '</div>' : '');
   }
   function listPane() {
-    var sheet = state.boot && state.boot.sheetUrl ? '<a class="icon-btn" href="' + esc(state.boot.sheetUrl) + '" target="_blank" rel="noopener" aria-label="開啟試算表" title="開啟試算表">' + I.sheet + '</a>' : '';
+    var sheet = !SIDEBAR && state.boot && state.boot.sheetUrl ? '<a class="icon-btn" href="' + esc(state.boot.sheetUrl) + '" target="_blank" rel="noopener" aria-label="開啟試算表" title="開啟試算表">' + I.sheet + '</a>' : '';
     var people = state.boot && state.boot.admin && state.boot.data ? '<button class="icon-btn" data-act="open-editors" aria-label="管理編輯者" title="管理編輯者">' + I.people + '</button>' : '';
-    var head = '<header class="bar"><h1>AI Monday 編輯器</h1>' + people + sheet +
+    var head = '<header class="bar"><h1>AI Monday 編輯器</h1>' + sizeTools() + people + sheet +
       '<button class="icon-btn theme-btn" data-act="theme" aria-label="切換深色／淺色">' + I.theme + '</button>' +
       '<button class="icon-btn' + (state.refreshing ? ' spin' : '') + '" data-act="refresh" aria-label="從試算表重新讀取">' + I.reload + '</button></header>';
     var body;
@@ -588,7 +585,8 @@
       var warn = br.length ? '<div class="errors" role="alert">「場次」表有 ' + br.length + ' 列的代號是空的或錯誤值（第 ' + br.slice(0, 5).join('、') + (br.length > 5 ? '…' : '') + ' 列），這些場次暫時看不到，也暫時不能存檔。請先修好試算表的代號欄。</div>' : '';
       body = warn + searchBox + content;
     }
-    return '<section class="pane list-pane">' + head + '<div class="pane-body" data-scroll="list"><div class="pane-inner">' + body + '</div></div>' +
+    // 側邊欄跟著試算表切換時，看著列表的人也要看得到「正在切換」（窄的時候右邊那欄是藏起來的）
+    return '<section class="pane list-pane' + (state.following ? ' is-busy' : '') + '">' + head + (state.following ? '<div class="progress" role="progressbar" aria-label="切換中"></div>' : '') + '<div class="pane-body" data-scroll="list"><div class="pane-inner">' + body + '</div></div>' +
       '<div class="foot"><div class="inner"><button class="primary" data-act="new-event"' + (state.data && !state.busy ? '' : ' disabled') + '>＋ 新增場次</button></div></div></section>';
   }
 
@@ -597,8 +595,8 @@
     if (state.mode === 'review') return reviewPane();
     if (state.mode === 'editors') return editorsPane();
     if (!state.mode || !state.model) {
-      var empty = SIDEBAR ? '在 rundown、場次或講題表點一格，<br>這裡就會打開那一場' : state.list === 'review' ? '沒有等待確認的修改' : '從左邊選一場';
-      return '<section class="pane main-pane' + (state.following ? ' is-busy' : '') + '"><header class="bar"><h1>' + (SIDEBAR ? 'AI Monday 編輯器' : '') + '</h1>' + embedTools() + '</header>' +
+      var empty = state.list === 'review' ? '沒有等待確認的修改' : SIDEBAR ? '從左邊選一場，<br>或在試算表點一格' : '從左邊選一場';
+      return '<section class="pane main-pane' + (state.following ? ' is-busy' : '') + '"><header class="bar"><h1></h1></header>' +
         (state.following ? '<div class="progress" role="progressbar" aria-label="切換中"></div>' : '') + '<div class="pane-body"><div class="placeholder-main" style="text-align:center;padding:16px">' + (state.data ? empty : '') + '</div></div></section>';
     }
     var m = state.model, ev = m.event;
@@ -617,8 +615,14 @@
     return '<section class="pane main-pane' + (working ? ' is-busy' : '') + '" aria-busy="' + working + '">' + bar + (working ? '<div class="progress" role="progressbar" aria-label="' + (state.busy ? '儲存中' : '切換中') + '"></div>' : '') +
       '<div class="pane-body" data-scroll="main"><div class="pane-inner">' + inner + '</div></div>' + foot() + '</section>';
   }
+  function sizeTools() {
+    return EMBED !== 'dialog' ? '' : '<span class="sizes" role="group" aria-label="視窗大小">' + [['s', '窄'], ['m', '中'], ['l', '寬']].map(function (z) {
+      return '<button type="button" data-act="size" data-v="' + z[0] + '" aria-pressed="' + (state.size === z[0]) + '">' + z[1] + '</button>';
+    }).join('') + '</span>';
+  }
+  // 單欄時列表不在畫面上，右邊的標題列也要有深淺色與視窗大小；兩欄時列表的標題列已經有了
   function embedTools() {
-    if (!SIDEBAR) return '';
+    if (!SIDEBAR || wide.matches) return '';
     var size = EMBED === 'dialog' ? '<span class="sizes" role="group" aria-label="視窗大小">' + [['s', '窄'], ['m', '中'], ['l', '寬']].map(function (z) {
       return '<button type="button" data-act="size" data-v="' + z[0] + '" aria-pressed="' + (state.size === z[0]) + '">' + z[1] + '</button>';
     }).join('') + '</span>' : '';
@@ -1370,6 +1374,8 @@
   var lastSel = '';
   function follow(sel) {
     if (!sel || !state.data) return;
+    // 正在審核或管理編輯者時，點試算表的格子不把人拉走
+    if (state.mode === 'review' || state.mode === 'editors') return;
     var sig = JSON.stringify(sel);
     if (sig === lastSel && !state.held) return;
     lastSel = sig;
