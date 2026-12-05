@@ -570,6 +570,8 @@ function rebuildRundown_() {
 
   // ---- 表頭與每一場 ----
   sh.getRange(head, 1, 1, W).setFontWeight('bold').setBackground(C.ink).setFontColor('#ffffff');
+  // 凍結到表頭那一列：捲到下面時，單場講座區塊與「日期、講者、講題」表頭都還看得到
+  sh.setFrozenRows(head);
   if (out.blocks.length) {
     var heads = [], dates = [], ends = [], labels = [];
     out.blocks.forEach(function (b) {
