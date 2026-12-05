@@ -67,6 +67,8 @@
   }
 
   .bar { height: var(--bar); flex: none; display: flex; align-items: center; gap: 4px; padding: 0 8px; background: var(--surface); border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 8px; letter-spacing: -.01em; }
+  .brand .mark { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: var(--r-sm); background: var(--accent); color: #fff; font: 600 12.8px/1 ui-monospace, 'SFMono-Regular', Menlo, monospace; }
   .bar h1 { flex: 1; margin: 0 4px; font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .icon-btn { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border: 0; background: none; border-radius: var(--r-sm); color: var(--muted); }
   .icon-btn:hover { color: var(--text); }
@@ -554,7 +556,8 @@
     var sheet = !SIDEBAR && state.boot && state.boot.sheetUrl ? '<a class="icon-btn" href="' + esc(state.boot.sheetUrl) + '" target="_blank" rel="noopener" aria-label="開啟試算表" title="開啟試算表">' + I.sheet + '</a>' : '';
     var people = state.boot && state.boot.admin && state.boot.data ? '<button class="icon-btn" data-act="open-editors" aria-label="管理編輯者" title="管理編輯者">' + I.people + '</button>' : '';
     // 試算表裡（側邊欄、浮動視窗）Google 自己的標題列已經寫著「AI Monday 編輯器」，這裡不再重複，只留按鈕
-    var head = '<header class="bar"><h1>' + (SIDEBAR ? '' : 'AI Monday 編輯器') + '</h1>' + sizeTools() + people + sheet +
+    // 跟網站同一個 logo：藍底「AI」方塊＋Monday。試算表裡 Google 的標題列已經寫了「編輯器」，這裡不重複
+    var head = '<header class="bar"><h1 class="brand"><span class="mark" aria-hidden="true">AI</span>Monday' + (SIDEBAR ? '' : ' 編輯器') + '</h1>' + sizeTools() + people + sheet +
       '<button class="icon-btn theme-btn" data-act="theme" aria-label="切換深色／淺色">' + I.theme + '</button>' +
       '<button class="icon-btn' + (state.refreshing ? ' spin' : '') + '" data-act="refresh" aria-label="從試算表重新讀取">' + I.reload + '</button></header>';
     var body;
