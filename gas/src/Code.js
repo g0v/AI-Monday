@@ -36,7 +36,12 @@ function doGet(e) {
 // Google 不允許「點儲存格就自動開側邊欄」（點選觸發的程式沒有權限開視窗），
 // 所以從選單開一次；開著的側邊欄每隔一下問 api_selection，跟著選到的那一場、那個講題切換
 function onOpen() {
-  try { SpreadsheetApp.getUi().createMenu('AI Monday').addItem('開啟編輯側邊欄', 'showSidebar').addToUi(); } catch (e) { /* 網頁應用程式裡沒有 UI，略過 */ }
+  try {
+    SpreadsheetApp.getUi().createMenu('AI Monday')
+      .addItem('開啟編輯側邊欄', 'showSidebar')
+      .addItem('重新產生 rundown', 'rebuildRundown') // 平常是存檔後才重新產生
+      .addToUi();
+  } catch (e) { /* 網頁應用程式裡沒有 UI，略過 */ }
 }
 function showSidebar() {
   var t = HtmlService.createTemplateFromFile('Index');
