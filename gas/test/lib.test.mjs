@@ -91,20 +91,34 @@ test('講題檢查', () => {
   assert.match(L.validateTalk({ ...ok, description: '聯絡 0912-345-678' }).join(), /電話/);
 });
 
-test('rundown：依長度推算每段開始時間，缺長度就停', () => {
-  const e = { key: 'k', date: '2026-12-07', series: 'AI Monday', theme: '座談', status: '已排定', start_time: '20:00', end_time: '21:30', format: '線上', venue: '', promotions: ['黑客松'], sponsor: '某基金會' };
+test('rundown：依長度推算時間、講題格帶簡介、宣傳事項一塊', () => {
+  const e = { key: 'k', date: '2026-12-07', series: 'AI Monday', theme: '座談', status: '已排定', start_time: '20:00', end_time: '21:30', format: '線上', venue: '', promotions: ['黑客松', '電子報'], sponsor: '某基金會' };
   const sp = (n) => [{ name: n, affiliation: '', url: '' }];
   const talks = [
-    { speakers: sp('A'), title: 'a', duration_min: '10', keywords: [], license: '' },
+    { speakers: sp('A'), title: 'a', description: '簡介 a', duration_min: '10', keywords: [], license: '' },
     { speakers: sp('B'), title: 'b', duration_min: '', keywords: [], license: '' },
     { speakers: sp('C'), title: 'c', duration_min: '10', keywords: [], license: '' },
   ];
-  const { values, blocks } = L.buildRundown([e], { k: talks });
+  const { values, blocks, meta } = L.buildRundown([e], { k: talks });
   assert.equal(values[0][0], '2026\n12/7（一）\nAI Monday');
   assert.deepEqual(values.slice(1, 4).map((r) => r[1]), ['20:00', '20:10', '']);
-  assert.equal(values[4][2], '[宣傳事項]');
-  assert.equal(values[5][3], '💡感謝 某基金會');
-  assert.deepEqual(blocks, [{ top: 0, height: 6, headerRow: 0 }]);
+  assert.equal(values[1][3], 'a\n簡介 a');
+  assert.deepEqual(meta[1], { kind: 'talk', key: 'k', i: 0, bold: 1 });
+  assert.deepEqual(values.slice(4).map((r) => [r[2], r[3]]), [['[宣傳事項]', '黑客松'], ['', '電子報'], ['', '💡感謝 某基金會 贊助']]);
+  assert.deepEqual(blocks, [{ top: 0, height: 7, headerRow: 0, promo: { top: 4, height: 3 } }]);
+});
+
+test('單場講座區塊：日期時間、會議室、今日講題、交流頻道', () => {
+  const e = { key: 'k', date: '2026-12-07', series: 'AI Monday', theme: 'AI 培力課程推廣經驗座談', start_time: '20:00', end_time: '21:30', meeting_url: 'https://meet.example/x' };
+  const rows = L.buildToday(e, [
+    { speakers: [{ name: '林靜' }], title: '課程設計' },
+    { speakers: [], title: 'QA' },
+  ]);
+  assert.equal(rows[0].text, '12/7 週一 20:00-21:30');
+  assert.equal(rows[1].text, '線上會議室 → https://meet.example/x');
+  assert.equal(rows[2].text, 'AI 培力課程推廣經驗座談\n講者：林靜，講題：課程設計');
+  assert.equal(rows[3].label, '交流頻道');
+  assert.deepEqual(L.buildToday(null, []), []);
 });
 
 // ---------- 真實資料 ----------

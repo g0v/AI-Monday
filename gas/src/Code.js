@@ -453,41 +453,108 @@ function api_rebuildRundown() {
   return { ms: Date.now() - start };
 }
 
+// rundown 版面（由上往下）：
+//   最上面「單場講座」區塊（接下來最近的一場，沿用原本 rundown 的版面）→ 空一列 → 表頭 → 每一場一塊
+// 最右邊一欄（隱藏）記著每一列是哪一場、第幾個講題，給試算表的側邊欄知道點到的是什麼
+var RUNDOWN_MAP_HEADER = '（編輯器用）';
+var C = { ink: '#18181b', accent: '#2f55d4', soft: '#e7ecfc', mark: '#fff1b8', line: '#c4c4cc', muted: '#5d5d68' };
+
 function rebuildRundown_() {
   var d = dataset_(events_(), talks_());
   var events = d.events.slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
   var out = buildRundown(events, d.talks); // 預留的空位也照樣列出，顯示「（待邀約）」
+  var today = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd');
+  var next = events.filter(function (e) { return e.date >= today; })[0];
+  var top = buildToday(next, next ? (d.talks[next.key] || []).filter(function (t) { return !t.placeholder; }) : []);
 
   var book = book_();
   var sh = book.getSheetByName(SHEET_RUNDOWN) || book.insertSheet(SHEET_RUNDOWN);
-  var W = RUNDOWN_HEADER.length, n = out.values.length + 1;
+  var W = RUNDOWN_HEADER.length, WM = W + 1;
+  var base = top.length ? top.length + 1 : 0;       // 表頭前面佔掉的列數（區塊＋空一列）
+  var head = base + 1, first = head + 1;             // 表頭列、第一筆資料列（試算表列號）
+  var n = head + out.values.length;
   if (sh.getMaxRows() < n) sh.insertRowsAfter(sh.getMaxRows(), n - sh.getMaxRows());
-  if (sh.getMaxColumns() < W) sh.insertColumnsAfter(sh.getMaxColumns(), W - sh.getMaxColumns());
+  if (sh.getMaxColumns() < WM) sh.insertColumnsAfter(sh.getMaxColumns(), WM - sh.getMaxColumns());
   var all = sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns());
-  all.breakApart(); all.clear();
+  all.breakApart(); all.clear(); sh.setFrozenRows(0);
 
-  var body = sh.getRange(1, 1, n, W);
-  // 全部寫成文字：講者名字、時間都不要被試算表自動轉型
-  body.setNumberFormat('@');
-  body.setValues([RUNDOWN_HEADER].concat(out.values));
-  body.setVerticalAlignment('top').setWrap(true).setFontSize(10);
-  sh.getRange(1, 1, 1, W).setFontWeight('bold').setBackground('#18181b').setFontColor('#ffffff');
-  sh.setFrozenRows(1);
+  // ---- 值：一次寫完 ----
+  var blank = function () { var r = []; for (var i = 0; i < WM; i++) r.push(''); return r; };
+  var matrix = [];
+  top.forEach(function (r) {
+    var row = blank();
+    if (r.type === 'label') { row[0] = r.label; row[1] = r.text; } else row[0] = r.text;
+    row[W] = next ? JSON.stringify({ kind: 'event', key: next.key }) : '';
+    matrix.push(row);
+  });
+  if (top.length) matrix.push(blank());
+  matrix.push(RUNDOWN_HEADER.concat([RUNDOWN_MAP_HEADER]));
+  out.values.forEach(function (v, i) { matrix.push(v.concat([JSON.stringify(out.meta[i])])); });
+  var range = sh.getRange(1, 1, matrix.length, WM);
+  range.setNumberFormat('@'); // 全部寫成文字：講者名字、時間都不要被試算表自動轉型
+  range.setValues(matrix);
+  range.setVerticalAlignment('top').setWrap(true).setFontSize(10);
 
-  if (out.blocks.length) {
-    var heads = [], dates = [], ends = [];
-    out.blocks.forEach(function (b) {
-      var top = b.top + 2;
-      dates.push(sh.getRange(top, 1, b.height, 1).getA1Notation());
-      heads.push(sh.getRange(top, 2, 1, W - 1).getA1Notation());
-      ends.push(sh.getRange(top + b.height - 1, 1, 1, W).getA1Notation());
+  // ---- 單場講座區塊 ----
+  if (top.length) {
+    top.forEach(function (r, i) {
+      var row = i + 1;
+      if (r.type === 'label') {
+        sh.getRange(row, 2, 1, W - 1).merge();
+        sh.getRange(row, 1).setBackground(C.soft).setFontWeight('bold').setVerticalAlignment('middle');
+        sh.getRange(row, 2).setBackground('#ffffff').setFontSize(11);
+      } else {
+        sh.getRange(row, 1, 1, W).merge();
+        sh.getRange(row, 1).setBackground(r.type === 'title' ? C.accent : C.soft).setFontColor(r.type === 'title' ? '#ffffff' : C.ink)
+          .setFontWeight('bold').setFontSize(r.type === 'title' ? 13 : 11);
+      }
     });
-    out.blocks.forEach(function (b) { if (b.height > 1) sh.getRange(b.top + 2, 1, b.height, 1).merge(); });
-    sh.getRangeList(dates).setFontWeight('bold');
-    sh.getRangeList(heads).setBackground('#e7ecfc').setFontWeight('bold');
-    sh.getRangeList(ends).setBorder(null, null, true, null, null, null, '#c4c4cc', SpreadsheetApp.BorderStyle.SOLID);
+    // 網址可以點；今日講題的場次名稱加粗
+    top.forEach(function (r, i) {
+      var cell = sh.getRange(i + 1, r.type === 'label' ? 2 : 1);
+      var rt = SpreadsheetApp.newRichTextValue().setText(r.text);
+      var re = /https?:\/\/\S+/g, m;
+      while ((m = re.exec(r.text))) rt.setLinkUrl(m.index, m.index + m[0].length, m[0]);
+      if (r.bold) rt.setTextStyle(0, r.bold, SpreadsheetApp.newTextStyle().setBold(true).build());
+      cell.setRichTextValue(rt.build());
+    });
+    sh.getRange(1, 1, top.length, W).setBorder(true, true, true, true, true, true, C.line, SpreadsheetApp.BorderStyle.SOLID);
   }
+
+  // ---- 表頭與每一場 ----
+  sh.getRange(head, 1, 1, W).setFontWeight('bold').setBackground(C.ink).setFontColor('#ffffff');
+  if (out.blocks.length) {
+    var heads = [], dates = [], ends = [], labels = [];
+    out.blocks.forEach(function (b) {
+      var r0 = first + b.top;
+      dates.push(sh.getRange(r0, 1, b.height, 1).getA1Notation());
+      heads.push(sh.getRange(r0, 2, 1, W - 1).getA1Notation());
+      ends.push(sh.getRange(r0 + b.height - 1, 1, 1, W).getA1Notation());
+      if (b.height > 1) sh.getRange(r0, 1, b.height, 1).merge();
+      if (b.promo) {
+        var p0 = first + b.promo.top;
+        // 「[宣傳事項]」一格往下合併，包住右邊每一則；每一則橫跨到最右邊，長的字才不會被切掉
+        if (b.promo.height > 1) sh.getRange(p0, 3, b.promo.height, 1).merge();
+        labels.push(sh.getRange(p0, 3).getA1Notation());
+        for (var k = 0; k < b.promo.height; k++) sh.getRange(p0 + k, 4, 1, W - 3).merge();
+      }
+    });
+    sh.getRangeList(dates).setFontWeight('bold');
+    sh.getRangeList(heads).setBackground(C.soft).setFontWeight('bold');
+    sh.getRangeList(ends).setBorder(null, null, true, null, null, null, C.line, SpreadsheetApp.BorderStyle.SOLID);
+    if (labels.length) sh.getRangeList(labels).setFontColor(C.muted).setVerticalAlignment('middle');
+  }
+  // 講題格：講題粗體、簡介一般字
+  var bold = SpreadsheetApp.newTextStyle().setBold(true).build();
+  var rich = out.values.map(function (v, i) {
+    var b2 = SpreadsheetApp.newRichTextValue().setText(String(v[3]));
+    if (out.meta[i].kind === 'talk' && out.meta[i].bold) b2.setTextStyle(0, out.meta[i].bold, bold);
+    return [b2.build()];
+  });
+  if (rich.length) sh.getRange(first, 4, rich.length, 1).setRichTextValues(rich);
+
   [110, 56, 180, 360, 48, 160, 160, 80].forEach(function (w, i) { sh.setColumnWidth(i + 1, w); });
+  sh.hideColumns(WM);
 
   // 只是提醒，不是鎖死：這頁每次存檔都會被重寫，直接改會被蓋掉
   if (!sh.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) {

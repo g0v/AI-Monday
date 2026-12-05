@@ -323,30 +323,53 @@ function speakerText(t) {
   return t.speakers.map(function (s) { return s.name + (s.affiliation ? '（' + s.affiliation + '）' : ''); }).join('\n');
 }
 
+// 每一列都附上 meta：{ kind: 'event'|'talk'|'promo', key: 場次代號, i: 第幾個講題, bold: 講題格要加粗的字數 }
+// 側邊欄靠它知道點到的那一格是哪一場、哪個講題；宣傳事項的範圍（promo）用來合併儲存格
 function buildRundown(events, talksByKey) {
-  var values = [], blocks = [];
+  var values = [], blocks = [], meta = [];
   var W = RUNDOWN_HEADER.length;
-  function row(cells) { var r = cells.slice(); while (r.length < W) r.push(''); values.push(r); }
+  function row(cells, m) { var r = cells.slice(); while (r.length < W) r.push(''); values.push(r); meta.push(m); }
   events.forEach(function (e) {
     var top = values.length;
     var y = e.date.slice(0, 4), md = Number(e.date.slice(5, 7)) + '/' + Number(e.date.slice(8, 10));
     var when = [e.start_time && e.end_time ? e.start_time + '–' + e.end_time : '', e.format, e.venue].filter(Boolean).join('｜');
     row([y + '\n' + md + '（' + weekday(e.date) + '）\n' + e.series,
-      '', e.status, (e.theme || e.series) + (when ? '\n' + when : '')]);
+      '', e.status, (e.theme || e.series) + (when ? '\n' + when : '')], { kind: 'event', key: e.key });
     var clock = normTime(e.start_time);
-    (talksByKey[e.key] || []).forEach(function (t) {
+    (talksByKey[e.key] || []).forEach(function (t, i) {
       var d = Number(t.duration_min) || 0;
       var title = t.title || (t.speakers.length ? '' : '（待邀約）');
-      row(['', clock || '', speakerText(t), title, d || '', t.slides_url,
-        t.video || (t.license === '無錄影' ? '無錄影' : ''), t.license === '無錄影' ? '' : t.license]);
+      // 講題格：講題（粗體）＋換行＋簡介
+      var cell = title + (t.description ? (title ? '\n' : '') + t.description : '');
+      row(['', clock || '', speakerText(t), cell, d || '', t.slides_url,
+        t.video || (t.license === '無錄影' ? '無錄影' : ''), t.license === '無錄影' ? '' : t.license], { kind: 'talk', key: e.key, i: i, bold: title.length });
       if (clock && d) clock = addMinutes(clock, d);
       else clock = null; // 有一段沒寫長度，後面的時間就推不出來，不要亂寫
     });
-    (e.promotions || []).forEach(function (p, i) { row(['', '', i ? '' : '[宣傳事項]', p]); });
-    if (e.sponsor) row(['', '', '', '💡感謝 ' + e.sponsor]);
-    blocks.push({ top: top, height: values.length - top, headerRow: top });
+    // 宣傳事項與贊助：左邊一格「[宣傳事項]」合併包住右邊所有列
+    var pTop = values.length;
+    (e.promotions || []).forEach(function (p) { row(['', '', '', p], { kind: 'promo', key: e.key }); });
+    if (e.sponsor) row(['', '', '', '💡感謝 ' + e.sponsor + ' 贊助'], { kind: 'promo', key: e.key });
+    var promo = values.length > pTop ? { top: pTop, height: values.length - pTop } : null;
+    if (promo) values[pTop][2] = '[宣傳事項]';
+    blocks.push({ top: top, height: values.length - top, headerRow: top, promo: promo });
   });
-  return { values: values, blocks: blocks };
+  return { values: values, blocks: blocks, meta: meta };
+}
+
+// rundown 最上面的「單場講座」區塊（沿用原本 rundown 的版面）：日期時間、會議室、今日講題、交流頻道
+var RUNDOWN_CHANNEL = '歡迎加入 g0v Slack #ai-learning https://g0v.hackmd.io/@jothon/joing0vslack';
+// 回傳 [{ type: 'title'|'line'|'label', label, text }]，沒有場次就是空陣列
+function buildToday(e, talks) {
+  if (!e) return [];
+  var p = e.date.split('-').map(Number);
+  var rows = [{ type: 'title', text: p[1] + '/' + p[2] + ' 週' + weekday(e.date) + (e.start_time ? ' ' + e.start_time + (e.end_time ? '-' + e.end_time : '') : '') + (e.venue ? '　' + e.venue : '') }];
+  if (e.meeting_url) rows.push({ type: 'line', text: '線上會議室 → ' + e.meeting_url });
+  var lines = (talks || []).filter(function (t) { return t.speakers.length && t.title; })
+    .map(function (t) { return '講者：' + t.speakers.map(function (s) { return s.name; }).join('、') + '，講題：' + t.title; });
+  rows.push({ type: 'label', label: '今日講題', text: [e.theme].concat(lines).filter(Boolean).join('\n') || '（還沒有講題）', bold: (e.theme || '').length });
+  rows.push({ type: 'label', label: '交流頻道', text: RUNDOWN_CHANNEL });
+  return rows;
 }
 
 if (typeof module !== 'undefined') {
@@ -356,6 +379,6 @@ if (typeof module !== 'undefined') {
     headerIndex: headerIndex, missingCols: missingCols, rowToEvent: rowToEvent, rowToTalk: rowToTalk,
     eventToCells: eventToCells, talkToCells: talkToCells, parsePromotions: parsePromotions, formatPromotions: formatPromotions,
     validateEvent: validateEvent, validateTalk: validateTalk, talkIsEmpty: talkIsEmpty,
-    talkDiff: talkDiff, talkNorm: talkNorm, fieldText: fieldText, linkExpiry: linkExpiry, linkAlive: linkAlive, TALK_FIELDS: TALK_FIELDS, buildRundown: buildRundown, RUNDOWN_HEADER: RUNDOWN_HEADER,
+    talkDiff: talkDiff, talkNorm: talkNorm, fieldText: fieldText, linkExpiry: linkExpiry, linkAlive: linkAlive, TALK_FIELDS: TALK_FIELDS, buildRundown: buildRundown, buildToday: buildToday, RUNDOWN_HEADER: RUNDOWN_HEADER,
   };
 }
