@@ -557,7 +557,8 @@
     var people = state.boot && state.boot.admin && state.boot.data ? '<button class="icon-btn" data-act="open-editors" aria-label="管理編輯者" title="管理編輯者">' + I.people + '</button>' : '';
     // 試算表裡（側邊欄、浮動視窗）Google 自己的標題列已經寫著「AI Monday 編輯器」，這裡不再重複，只留按鈕
     // 跟網站同一個 logo：藍底「AI」方塊＋Monday。試算表裡 Google 的標題列已經寫了「編輯器」，這裡不重複
-    var head = '<header class="bar"><h1 class="brand"><span class="mark" aria-hidden="true">AI</span>Monday' + (SIDEBAR ? '' : ' 編輯器') + '</h1>' + sizeTools() + people + sheet +
+    // 試算表裡只留 logo：Google 的標題列已經寫著「AI Monday 編輯器」
+    var head = '<header class="bar"><h1 class="brand"' + (SIDEBAR ? ' aria-label="AI Monday 編輯器"' : '') + '><span class="mark" aria-hidden="true">AI</span>' + (SIDEBAR ? '' : 'Monday 編輯器') + '</h1>' + sizeTools() + people + sheet +
       '<button class="icon-btn theme-btn" data-act="theme" aria-label="切換深色／淺色">' + I.theme + '</button>' +
       '<button class="icon-btn' + (state.refreshing ? ' spin' : '') + '" data-act="refresh" aria-label="從試算表重新讀取">' + I.reload + '</button></header>';
     var body;
