@@ -1,5 +1,11 @@
-// AI Monday 講者頁：GAS 網頁應用程式（伺服器端）
+// AI Monday 連結版：講者頁＋連結版編輯器（GAS 網頁應用程式，伺服器端）
 //
+// 這個專案以「擁有者」身分執行、匿名可開，所以不用登入、不會有 Google 的授權警告。網址分兩種：
+//   ?k=講者連結碼   → 講者頁（這個檔案）
+//   ?e=編輯者連結碼 → 編輯器（Code.js、Index.html，由 gas/build.mjs 從 gas/src 複製過來，跟登入版同一份）
+// 編輯器的每個對外函式都會先驗身分（requireUser_），拿講者連結的人沒辦法直接呼叫它們。
+//
+// 以下是講者頁：
 // 一個講題一條連結（?k=講者連結碼）。講者不用登入、不會看到 Google 的授權警告，因為這個專案
 // 以「擁有者」身分執行、開放匿名存取（appsscript.json）。代價是不知道來的是誰，所以：
 //   - 只認連結碼：碼對不上、被停用（編輯器清掉了）、講座結束超過 LINK_DAYS 天，都看不到也送不出
@@ -12,7 +18,14 @@ var SUBMIT_LIMIT = 10;
 var MAX_LEN = 5000;
 
 function doGet(e) {
-  var k = String((e && e.parameter && e.parameter.k) || '').trim();
+  var p = (e && e.parameter) || {};
+  if (p.e) {
+    var who = editorAuth_(p.e);
+    if (!who) return closedPage_('這條編輯連結已經停用', '請跟 AI Monday 工作小組的管理者要一條新的。');
+    CURRENT_ = who;
+    return editorPage_({ key: p.e });
+  }
+  var k = String(p.k || '').trim();
   var boot;
   try { boot = load_(k); } catch (err) { boot = { ok: false, reason: 'error' }; console.error(err); }
   if (boot.ok) boot.k = k; // 頁面在 iframe 裡讀不到網址上的 ?k=，由這裡帶過去
@@ -21,12 +34,14 @@ function doGet(e) {
   return t.evaluate().setTitle('AI Monday 講者資料')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover');
 }
-function include_(name) { return HtmlService.createHtmlOutputFromFile(name).getContent(); }
-
-function book_() { return SpreadsheetApp.openById(SHEET_ID); }
+function closedPage_(title, text) {
+  return HtmlService.createHtmlOutput('<meta name="viewport" content="width=device-width, initial-scale=1"><div style="font:16px/1.6 system-ui,sans-serif;max-width:420px;margin:20vh auto;padding:0 20px;text-align:center"><h1 style="font-size:20px">' + title + '</h1><p style="color:#5d5d68">' + text + '</p></div>')
+    .setTitle('AI Monday').addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+// include_、book_ 用 Code.js（編輯器）的那一份：同一個專案裡同名函式會互相蓋掉
 function today_() { return Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd'); }
 
-function table_(name, cols) {
+function spTable_(name, cols) {
   var sh = book_().getSheetByName(name);
   var shown = sh.getDataRange().getDisplayValues();
   return { sheet: sh, idx: headerIndex(shown[0], cols), rows: shown.slice(1) };
@@ -35,12 +50,12 @@ function table_(name, cols) {
 // 連結碼 → 這個講題、它的場次。對不上或過期就回傳原因
 function find_(k) {
   if (!/^[0-9a-f]{32}$/.test(k)) return { ok: false, reason: 'missing' };
-  var tk = table_('講題', TALK_COLS);
+  var tk = spTable_('講題', TALK_COLS);
   if (tk.idx.link_code < 0) return { ok: false, reason: 'missing' };
   var j = tk.rows.findIndex(function (r) { return r[tk.idx.link_code] === k; });
   if (j < 0) return { ok: false, reason: 'stopped' }; // 編輯器停用時會清掉碼，所以找不到＝停用
   var talk = rowToTalk(tk.rows[j], tk.idx);
-  var ev = table_('場次', EVENT_COLS);
+  var ev = spTable_('場次', EVENT_COLS);
   var er = ev.rows.filter(function (r) { return r[ev.idx.key] === talk.event_key; })[0];
   if (!er) return { ok: false, reason: 'missing' };
   var e = rowToEvent(er, ev.idx);

@@ -48,3 +48,48 @@ test('審核：講者的值經過 talkNorm 後才寫（關鍵字字串、講者�
   assert.deepEqual(JSON.parse(JSON.stringify(norm('speakers', [{ name: 'A', affiliation: '甲', url: '' }, { name: '', affiliation: '', url: '' }]))), [{ name: 'A', affiliation: '甲', url: '' }]);
   assert.equal(norm('duration_min', 15), '15');
 });
+
+// ---------- 身分把關（連結版專案是匿名可開的，每個對外函式都要先驗身分） ----------
+function authCtx({ email = '', editors = [] } = {}) {
+  const rows = [['名字', '連結碼', '管理者', '狀態', '建立時間', '最後使用'], ...editors];
+  const sheet = { getLastRow: () => rows.length, getRange: (r, c, h = 1, w = 1) => ({ getDisplayValues: () => rows.slice(r - 1, r - 1 + h).map((x) => x.slice(c - 1, c - 1 + w)), setValue: () => {} }) };
+  const c = {
+    Session: { getActiveUser: () => ({ getEmail: () => email }) },
+    CacheService: { getScriptCache: () => ({ get: () => null, put: () => {} }) },
+    Utilities: { formatDate: () => 'now' },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => null }) },
+    SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: (n) => (n === '編輯者' ? sheet : null) }) },
+  };
+  vm.runInNewContext(fs.readFileSync(new URL('../src/lib.js', import.meta.url), 'utf8') + '\n' + fs.readFileSync(new URL('../src/Code.js', import.meta.url), 'utf8'), c);
+  return c;
+}
+const K_ADMIN = 'a'.repeat(32), K_EDITOR = 'b'.repeat(32), K_OFF = 'c'.repeat(32);
+const EDITORS = [['管理員', K_ADMIN, '是', '啟用', '', ''], ['小明', K_EDITOR, '否', '啟用', '', ''], ['離職', K_OFF, '是', '停用', '', '']];
+
+test('沒登入、沒帶連結碼：直接呼叫存檔會被拒絕', () => {
+  const c = authCtx({ editors: EDITORS });
+  assert.throws(() => c.api_saveEventAll({}), /AUTH:/);
+  assert.throws(() => c.api_deleteEvent({}), /AUTH:/);
+  assert.throws(() => c.api_editors(), /AUTH:/);
+  assert.throws(() => c.rebuildRundown(), /AUTH:/);
+});
+
+test('連結碼：錯的、停用的都擋；對的放行並記下是誰', () => {
+  const c = authCtx({ editors: EDITORS });
+  assert.throws(() => c.api_call('x'.repeat(32), 'api_editors', []), /AUTH:/);
+  assert.throws(() => c.api_call(K_OFF, 'api_editors', []), /AUTH:/);
+  assert.throws(() => c.api_call(K_ADMIN, 'api_nope', []), /不認得/);
+  const r = c.api_call(K_ADMIN, 'api_editors', []);
+  assert.equal(r.me, '管理員');
+  assert.equal(r.editors.length, 3);
+});
+
+test('不是管理者：可以編輯，但不能管理編輯者', () => {
+  const c = authCtx({ editors: EDITORS });
+  assert.throws(() => c.api_call(K_EDITOR, 'api_editors', []), /只有管理者/);
+});
+
+test('用 Google 帳號登入（網頁版、側邊欄）：當作管理者', () => {
+  const c = authCtx({ email: 'someone@example.org', editors: EDITORS });
+  assert.equal(c.api_editors().me, 'someone@example.org');
+});

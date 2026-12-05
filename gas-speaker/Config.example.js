@@ -1,2 +1,4 @@
-// 複製成 src/Config.js，填上講者頁要讀寫的試算表 ID（跟編輯器同一份）
+// 複製成 src/Config.js
 var SHEET_ID = '';
+// 這個專案部署後的 /exec 網址（講者連結與編輯者連結都用它）
+var SPEAKER_URL = '';

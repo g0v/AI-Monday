@@ -252,6 +252,8 @@
   .rv-edit { display: grid; gap: 6px; }
   .rv-edit .chips-wrap::before, .rv-edit .chips-wrap::after { display: none; }
   .sp-mini { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: var(--r-sm); }
+  .card.ed.off { opacity: .7; }
+  .card.ed .link-url { margin: 8px 0; }
   .sp-list { display: grid; gap: 8px; }
   .sprow { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
   .sprow-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 2px; padding: 2px 4px; min-height: 56px; }
@@ -283,6 +285,7 @@
   window.__BOOT = <?!= boot ?>;
   window.__DEBUG = <?!= debug ?>;
   window.__SIDEBAR = <?!= sidebar ?>;
+  window.__KEY = <?!= key ?>; // 連結版的編輯者連結碼；登入版是空字串
 </script>
 <script>
 (function () {
@@ -293,6 +296,7 @@
     reload: '<svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 11-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>',
     chev: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
     x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    people: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 010 6.8M18 14.8c1.9.7 3.1 2.4 3.5 5.2"/></svg>',
     trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3"/></svg>',
     ext: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/></svg>',
     sheet: '<svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 3v18"/></svg>',
@@ -334,17 +338,20 @@
   syncTouch(); try { touchMQ.addEventListener('change', syncTouch); } catch (e) {}
 
   // ---------- 伺服器 ----------
+  // 連結版：每一次都經過 api_call，帶著編輯者連結碼讓伺服器驗身分；登入版直接呼叫
+  function run(ok, bad) {
+    var r = google.script.run.withSuccessHandler(ok).withFailureHandler(bad);
+    return function (fn, args) { return window.__KEY ? r.api_call(window.__KEY, fn, args) : r[fn].apply(null, args); };
+  }
   function call(fn) {
     var args = Array.prototype.slice.call(arguments, 1), t0 = Date.now();
     return new Promise(function (resolve, reject) {
-      google.script.run
-        .withSuccessHandler(function (r) { if (r && r.ms != null) state.timing = { fn: fn, server: r.ms, total: Date.now() - t0 }; resolve(r); })
-        .withFailureHandler(reject)[fn].apply(null, args);
+      run(function (r) { if (r && r.ms != null) state.timing = { fn: fn, server: r.ms, total: Date.now() - t0 }; resolve(r); }, reject)(fn, args);
     });
   }
-  function errMsg(e) { return String((e && e.message) || e).replace(/^(Error|Exception):\s*/, ''); }
+  function errMsg(e) { return String((e && e.message) || e).replace(/^(Error|Exception):\s*/, '').replace(/^AUTH:/, ''); }
   // 存檔成功後在背景重建 rundown，不等它
-  function rebuildLater() { try { google.script.run.withFailureHandler(function () {}).api_rebuildRundown(); } catch (e) {} }
+  function rebuildLater() { try { run(function () {}, function () {})('api_rebuildRundown', []); } catch (e) {} }
 
   // ---------- 小工具 ----------
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -539,7 +546,8 @@
   }
   function listPane() {
     var sheet = state.boot && state.boot.sheetUrl ? '<a class="icon-btn" href="' + esc(state.boot.sheetUrl) + '" target="_blank" rel="noopener" aria-label="開啟試算表" title="開啟試算表">' + I.sheet + '</a>' : '';
-    var head = '<header class="bar"><h1>AI Monday 編輯器</h1>' + sheet +
+    var people = state.boot && state.boot.admin && state.boot.data ? '<button class="icon-btn" data-act="open-editors" aria-label="管理編輯者" title="管理編輯者">' + I.people + '</button>' : '';
+    var head = '<header class="bar"><h1>AI Monday 編輯器</h1>' + people + sheet +
       '<button class="icon-btn theme-btn" data-act="theme" aria-label="切換深色／淺色">' + I.theme + '</button>' +
       '<button class="icon-btn' + (state.refreshing ? ' spin' : '') + '" data-act="refresh" aria-label="從試算表重新讀取">' + I.reload + '</button></header>';
     var body;
@@ -580,6 +588,7 @@
   // ---------- 一場一頁 ----------
   function mainPane() {
     if (state.mode === 'review') return reviewPane();
+    if (state.mode === 'editors') return editorsPane();
     if (!state.mode || !state.model) {
       var empty = SIDEBAR ? '在 rundown、場次或講題表點一格，<br>這裡就會打開那一場' : state.list === 'review' ? '沒有等待確認的修改' : '從左邊選一場';
       return '<section class="pane main-pane' + (state.following ? ' is-busy' : '') + '"><header class="bar"><h1>' + (SIDEBAR ? 'AI Monday 編輯器' : '') + '</h1>' + embedTools() + '</header>' +
@@ -840,6 +849,50 @@
     }).catch(function (e) { var m = errMsg(e); state.busy = false; state.stale = /^STALE:/.test(m); state.errors = m.replace(/^STALE:/, ''); render(); });
   }
 
+  // ---------- 編輯者（管理者才看得到） ----------
+  // 一人一條連結：拿到連結的人不用登入就能編輯；停用他那條，其他人不受影響
+  function openEditors() {
+    state.mode = 'editors'; state.model = null; state.review = null; state.guard = null; state.errors = null;
+    state.eds = state.eds || { list: null, newName: '', newAdmin: false, armed: null, fresh: null };
+    render({ resetMain: true });
+    call('api_editors').then(function (r) { state.eds.list = r.editors; state.eds.base = r.linkBase; state.eds.me = r.me; render(); })
+      .catch(function (e) { state.errors = errMsg(e); render(); });
+  }
+  function editorsPane() {
+    var ed = state.eds || {}, list = ed.list;
+    var bar = '<header class="bar"><button class="icon-btn back-list" data-act="back" aria-label="返回">' + I.back + '</button><h1>編輯者</h1>' + embedTools() + '</header>';
+    var top = state.errors ? '<div class="errors" role="alert">' + esc(state.errors) + '</div>' : '';
+    var add = '<div class="card"><div class="field" style="margin-bottom:10px"><label for="ed-name">新增一位編輯者</label>' +
+      '<input id="ed-name" type="text" data-ed="name" value="' + esc(ed.newName || '') + '" placeholder="名字或暱稱" autocomplete="off"></div>' +
+      '<div class="chips-wrap"><div class="chips"><button type="button" data-act="ed-admin-new" aria-pressed="' + !!ed.newAdmin + '">管理者（可以管理編輯者）</button></div></div>' +
+      '<div style="margin-top:10px"><button type="button" class="rv-btn yes" data-act="ed-add">產生他的編輯連結</button></div></div>';
+    var rows = !list ? '<div class="loading">載入中…</div>' : !list.length ? '<div class="empty">還沒有編輯者。<br>用 Google 帳號登入的人不需要連結，不會列在這裡。</div>' :
+      list.map(function (e) {
+        var url = ed.base ? ed.base + '?e=' + e.key : '';
+        var armed = ed.armed === e.row;
+        return '<div class="card ed' + (e.enabled ? '' : ' off') + '"><div class="row1"><span class="date">' + esc(e.name) + '</span>' +
+          (e.admin ? '<span class="chip">管理者</span>' : '') + (!e.enabled ? '<span class="chip off">已停用</span>' : '') + '</div>' +
+          '<div class="meta">' + (e.lastUsed ? '最後使用 ' + esc(e.lastUsed) : '還沒用過') + (e.created ? '・' + esc(e.created) + ' 建立' : '') + '</div>' +
+          (e.enabled && url ? '<input type="text" class="link-url" readonly value="' + esc(url) + '" data-copy-ed="' + e.row + '" aria-label="' + esc(e.name) + ' 的編輯連結"' + (ed.fresh === e.row ? ' data-fresh="1"' : '') + '>' : '') +
+          '<div class="rv-acts">' + (e.enabled && url ? '<button type="button" class="rv-btn yes" data-act="ed-copy" data-row="' + e.row + '">複製連結</button>' : '') +
+          '<button type="button" class="rv-btn" data-act="ed-toggle-admin" data-row="' + e.row + '">' + (e.admin ? '拿掉管理者' : '設為管理者') + '</button>' +
+          (e.enabled ? '<button type="button" class="rv-btn' + (armed ? ' danger' : '') + '" data-act="ed-disable" data-row="' + e.row + '">' + (armed ? '確定停用？再按一次' : '停用') + '</button>'
+            : '<button type="button" class="rv-btn" data-act="ed-enable" data-row="' + e.row + '">重新啟用</button>') + '</div></div>';
+      }).join('');
+    var inner = top + '<p class="meta" style="margin:0 2px 12px">拿到編輯連結的人不用登入就能修改全部資料。連結不要貼在公開的地方；外流了就停用那一條，再產生新的。</p>' +
+      add + '<div class="section-title">目前的編輯者</div><div class="list">' + rows + '</div>';
+    var working = state.busy;
+    return '<section class="pane main-pane' + (working ? ' is-busy' : '') + '">' + bar + (working ? '<div class="progress" role="progressbar" aria-label="處理中"></div>' : '') +
+      '<div class="pane-body" data-scroll="main"><div class="pane-inner">' + inner + '</div></div></section>';
+  }
+  function edCall(fn, args, done) {
+    state.busy = true; state.errors = null; render();
+    call.apply(null, [fn].concat(args)).then(function (r) {
+      state.busy = false; state.eds.list = r.editors; state.eds.base = r.linkBase; state.eds.armed = null; if (done) done(r); render();
+    }).catch(function (e) { state.busy = false; state.errors = errMsg(e); render(); });
+  }
+  function edByRow(row) { return (state.eds.list || []).filter(function (e) { return e.row === +row; })[0]; }
+
   // ---------- 講者連結 ----------
   function linkHtml(t) {
     if (!state.boot.speakerUrl) return '';
@@ -1094,6 +1147,7 @@
     if (el.tagName === 'TEXTAREA') grow(el);
     // 搜尋：注音／倉頡組字中不重畫，組完字（compositionend）才搜
     if (el.dataset.q) { state.q = el.value; if (!ev.isComposing) render(); return; }
+    if (el.dataset.ed && state.eds) { state.eds.newName = el.value; return; }
     if (el.dataset.rv && state.review) {
       var dr = state.review.decisions[el.dataset.rv];
       if (dr) { if (el.dataset.k) dr.draft[+el.dataset.i][el.dataset.k] = el.value; else dr.draft = el.value; }
@@ -1209,6 +1263,30 @@
           state.busy = false; state.data = r.data; t.data.link_code = ''; toast('已停用，講者打不開這條連結了'); render();
         }).catch(function (e) { state.busy = false; state.errors = errMsg(e).replace(/^STALE:/, ''); render(); });
         break;
+      case 'open-editors': leave(openEditors); break;
+      case 'ed-admin-new': state.eds.newAdmin = !state.eds.newAdmin; render(); break;
+      case 'ed-add': {
+        var nm = String(state.eds.newName || '').trim();
+        if (!nm) { state.errors = '請先填名字'; render(); break; }
+        edCall('api_editorAdd', [nm, !!state.eds.newAdmin], function (r) {
+          var added = r.editors.filter(function (e) { return e.name === nm && e.enabled; }).pop();
+          state.eds.newName = ''; state.eds.newAdmin = false; state.eds.fresh = added && added.row;
+          toast('已產生 ' + nm + ' 的編輯連結，記得複製給他');
+        });
+        break;
+      }
+      case 'ed-copy': {
+        var inp = app.querySelector('[data-copy-ed="' + b.dataset.row + '"]');
+        if (inp) { var tx = inp.value; if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(tx).then(function () { toast('已複製編輯連結'); }, function () { inp.select(); try { document.execCommand('copy'); toast('已複製編輯連結'); } catch (e) {} }); else { inp.select(); try { document.execCommand('copy'); toast('已複製編輯連結'); } catch (e) {} } }
+        break;
+      }
+      case 'ed-disable': {
+        if (state.eds.armed !== +b.dataset.row) { state.eds.armed = +b.dataset.row; render(); break; }
+        var ex = edByRow(b.dataset.row); edCall('api_editorSet', [ex.row, ex.key, { enabled: false }], function () { toast('已停用 ' + ex.name + ' 的連結'); });
+        break;
+      }
+      case 'ed-enable': { var en = edByRow(b.dataset.row); edCall('api_editorSet', [en.row, en.key, { enabled: true }], function () { toast('已重新啟用'); }); break; }
+      case 'ed-toggle-admin': { var ea = edByRow(b.dataset.row); edCall('api_editorSet', [ea.row, ea.key, { admin: !ea.admin }]); break; }
       case 'tab-card': if (b.dataset.s === 'e') state.model.eventTab = b.dataset.v; else talkByUid(b.dataset.s).tab = b.dataset.v; render(); break;
       case 'site-missing': toast('網站上還沒有這一場，網站每天早上更新'); break;
       case 'toggle-talk': if (t && !t.deleted) openOnly(t.open ? null : t.uid); break;

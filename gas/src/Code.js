@@ -19,17 +19,122 @@ var SHEET_EVENTS = '場次';
 var SHEET_TALKS = '講題';
 var SHEET_RUNDOWN = 'rundown（自動）';
 
-function doGet(e) {
+// 編輯器的網頁。doGet 不在這個檔案：三個專案共用這份程式，各自的入口不同
+//   gas/src/Main.js（Google 帳號登入版）、gas-speaker/src/Speaker.js（連結版＋講者頁）；試算表側邊欄不需要
+// opts = { debug, key }：key 是連結版的編輯者連結碼，前端之後每次呼叫伺服器都要帶著它
+function editorPage_(opts) {
+  opts = opts || {};
   var t = HtmlService.createTemplateFromFile('Index');
   var boot = null;
-  try { boot = api_bootstrap(); } catch (err) { boot = { error: String(err.message || err) }; }
+  try { boot = api_bootstrap(); } catch (err) { boot = { error: String(err.message || err).replace(/^AUTH:/, '') }; }
   // 直接嵌進 <script>：先把 < 跳脫，內容裡出現 </script> 也不會提早結束
   t.boot = JSON.stringify(boot).replace(/</g, '\\u003c');
-  t.debug = !!(e && e.parameter && e.parameter.debug);
+  t.debug = !!opts.debug;
   t.sidebar = 'false';
+  t.key = JSON.stringify(opts.key || '');
   return t.evaluate()
     .setTitle('AI Monday 編輯器')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover');
+}
+
+// ---------- 身分 ----------
+// 這份程式也放在「以擁有者身分執行、匿名可開」的連結版專案裡（跟講者頁同一個）。
+// Apps Script 專案裡每個公開函式，網頁上的人都能直接用 google.script.run 呼叫，
+// 所以每個對外的函式第一行都要 requireUser_()：
+//   - 用 Google 帳號登入（網頁版、試算表側邊欄）：有 email 就放行
+//   - 連結版：api_call 先用編輯者連結碼查「編輯者」分頁，啟用中才設定 CURRENT_
+//   - 兩個都沒有（例如拿講者連結的人自己呼叫）：拒絕
+var EDITORS_SHEET = '編輯者';
+var EDITORS_HEADER = ['名字', '連結碼', '管理者', '狀態', '建立時間', '最後使用'];
+var CURRENT_ = null; // 每次呼叫都是新的執行，不會留到下一次
+function requireUser_() {
+  if (CURRENT_) return CURRENT_;
+  var em = '';
+  try { em = Session.getActiveUser().getEmail(); } catch (e) {}
+  if (em) { CURRENT_ = { name: em, admin: true, viaLink: false }; return CURRENT_; } // 有試算表權限的 Google 帳號當管理者
+  throw new Error('AUTH:沒有編輯權限。請用編輯連結打開，或用有試算表權限的 Google 帳號登入。');
+}
+function requireAdmin_() {
+  var u = requireUser_();
+  if (!u.admin) throw new Error('AUTH:只有管理者可以管理編輯者。');
+  return u;
+}
+function editorsSheet_(create) {
+  var book = book_(), sh = book.getSheetByName(EDITORS_SHEET);
+  if (!sh && create) { sh = book.insertSheet(EDITORS_SHEET); sh.appendRow(EDITORS_HEADER); sh.hideSheet(); }
+  return sh;
+}
+// 連結碼 → { name, admin, row }；不存在或停用就是 null。「最後使用」半小時最多寫一次
+function editorAuth_(key) {
+  key = String(key || '');
+  if (!/^[0-9a-f]{32}$/.test(key)) return null;
+  var sh = editorsSheet_(false);
+  if (!sh || sh.getLastRow() < 2) return null;
+  var rows = sh.getRange(2, 1, sh.getLastRow() - 1, EDITORS_HEADER.length).getDisplayValues();
+  for (var i = 0; i < rows.length; i++) {
+    if (rows[i][1] !== key) continue;
+    if (rows[i][3] !== '啟用') return null;
+    var cache = CacheService.getScriptCache();
+    if (!cache.get('eu:' + key)) {
+      sh.getRange(i + 2, 6).setValue(Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd HH:mm'));
+      cache.put('eu:' + key, '1', 1800);
+    }
+    return { name: rows[i][0], admin: rows[i][2] === '是', viaLink: true, row: i + 2 };
+  }
+  return null;
+}
+// 連結版前端的每一次呼叫都經過這裡：先驗連結碼，再轉給真正的函式
+function api_call(key, fn, args) {
+  var who = editorAuth_(key);
+  if (!who) throw new Error('AUTH:這條編輯連結已經停用或不存在。請跟管理者要一條新的。');
+  CURRENT_ = who;
+  var table = {
+    api_bootstrap: api_bootstrap, api_refresh: api_refresh, api_saveEventAll: api_saveEventAll, api_deleteEvent: api_deleteEvent,
+    api_linkCreate: api_linkCreate, api_linkRevoke: api_linkRevoke, api_review: api_review, api_rebuildRundown: api_rebuildRundown,
+    api_editors: api_editors, api_editorAdd: api_editorAdd, api_editorSet: api_editorSet,
+  };
+  if (!table[fn]) throw new Error('不認得的操作：' + fn);
+  return table[fn].apply(null, args || []);
+}
+
+// ---------- 編輯者（管理者才能用） ----------
+function editorsList_() {
+  var sh = editorsSheet_(false);
+  if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, EDITORS_HEADER.length).getDisplayValues().map(function (r, i) {
+    return { row: i + 2, name: r[0], key: r[1], admin: r[2] === '是', enabled: r[3] === '啟用', created: r[4], lastUsed: r[5] };
+  }).filter(function (e) { return e.key; });
+}
+function api_editors() {
+  var me = requireAdmin_();
+  return { editors: editorsList_(), linkBase: typeof SPEAKER_URL !== 'undefined' ? SPEAKER_URL : '', me: me.name };
+}
+function api_editorAdd(name, admin) {
+  requireAdmin_();
+  name = String(name || '').trim();
+  if (!name) throw new Error('請填名字');
+  if (name.length > 40) throw new Error('名字太長了');
+  return withLock_(function () {
+    var sh = editorsSheet_(true);
+    if (editorsList_().some(function (e) { return e.name === name && e.enabled; })) throw new Error('已經有一位叫「' + name + '」的編輯者了');
+    var key = Utilities.getUuid().replace(/-/g, '');
+    sh.appendRow([name, key, admin ? '是' : '否', '啟用', Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd HH:mm'), '']);
+    return api_editors();
+  });
+}
+// patch = { enabled?, admin? }；用 row＋key 一起確認是同一個人，免得列被移動後改錯人
+function api_editorSet(row, key, patch) {
+  var me = requireAdmin_();
+  return withLock_(function () {
+    var sh = editorsSheet_(false);
+    if (!sh) throw new Error('找不到編輯者名單');
+    var r = sh.getRange(row, 1, 1, EDITORS_HEADER.length).getDisplayValues()[0];
+    if (r[1] !== key) throw new Error('STALE:編輯者名單剛被改過，請重新整理。');
+    if (me.viaLink && me.row === row && (patch.enabled === false || patch.admin === false)) throw new Error('不能停用自己，或拿掉自己的管理者身分。');
+    if (patch.enabled != null) sh.getRange(row, 4).setValue(patch.enabled ? '啟用' : '停用');
+    if (patch.admin != null) sh.getRange(row, 3).setValue(patch.admin ? '是' : '否');
+    return api_editors();
+  });
 }
 
 // ---------- 試算表側邊欄（只在附著於試算表的指令碼裡有作用，見 gas-bound/） ----------
@@ -53,11 +158,12 @@ function embedded_(mode) {
   t.sidebar = JSON.stringify(mode);
   return t.evaluate().setTitle('AI Monday 編輯器');
 }
-function showSidebar() { SpreadsheetApp.getUi().showSidebar(embedded_('sidebar')); }
+function showSidebar() { requireUser_(); SpreadsheetApp.getUi().showSidebar(embedded_('sidebar')); }
 // 浮動視窗：不擋試算表操作、可以拖著移動；大小由視窗裡的「窄／中／寬」按鈕用 google.script.host.setWidth 改
-function showDialog() { SpreadsheetApp.getUi().showModelessDialog(embedded_('dialog').setWidth(560).setHeight(760), 'AI Monday 編輯器'); }
+function showDialog() { requireUser_(); SpreadsheetApp.getUi().showModelessDialog(embedded_('dialog').setWidth(560).setHeight(760), 'AI Monday 編輯器'); }
 // 目前選到的儲存格對應什麼：{ kind: 'event'|'talk', key: 場次代號, i: 這場的第幾個講題 }，對不到就是 null
 function api_selection() {
+  requireUser_();
   var sh = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet(), row = sh.getActiveRange().getRow(), name = sh.getName();
   if (row < 2) return null;
   if (name === SHEET_RUNDOWN) {
@@ -87,6 +193,7 @@ function api_selection() {
 // 原本的底色記在文件屬性；rundown 重新產生時會一起清掉，避免拿舊的列號去還原
 var HL_COLOR = '#ffe58a';
 function api_highlight(sel) {
+  requireUser_();
   var sh = book_().getSheetByName(SHEET_RUNDOWN);
   if (!sh) return null;
   var props = PropertiesService.getDocumentProperties(), prev = props.getProperty('hl');
@@ -273,9 +380,12 @@ function fresh_(start, extra) {
 }
 
 function api_bootstrap() {
+  requireUser_();
   var start = Date.now();
   var out = fresh_(start, {
-    user: Session.getActiveUser().getEmail(),
+    user: requireUser_().name,
+    admin: !!requireUser_().admin, // 管理者才看得到「編輯者」管理頁
+    viaLink: !!requireUser_().viaLink,
     sheetUrl: book_().getUrl(),
     // 講者頁的網址（另一個 Apps Script 專案），寫在 Config.js；沒設就不顯示講者連結
     speakerUrl: typeof SPEAKER_URL !== 'undefined' ? SPEAKER_URL : '',
@@ -286,7 +396,7 @@ function api_bootstrap() {
   return out;
 }
 
-function api_refresh() { return fresh_(Date.now()); }
+function api_refresh() { requireUser_(); return fresh_(Date.now()); }
 
 // ---------- 講者自助修改 ----------
 
@@ -321,6 +431,7 @@ function linkCol_(tk) {
 
 // 產生講者連結碼（已經有就沿用）。回傳 { code, data }
 function api_linkCreate(ref) {
+  requireUser_();
   var start = Date.now();
   return withLock_(function () {
     var tk = talks_();
@@ -337,6 +448,7 @@ function api_linkCreate(ref) {
 
 // 停用：清掉這個講題的連結碼。之後要再給講者，就產生一條新的
 function api_linkRevoke(ref) {
+  requireUser_();
   var start = Date.now();
   return withLock_(function () {
     var tk = talks_();
@@ -353,7 +465,7 @@ function applyDecisions_(decisions) {
   if (!sh) return;
   var h = sh.getRange(1, 1, 1, PENDING_HEADER.length).getValues()[0], col = {};
   PENDING_HEADER.forEach(function (name) { col[name] = h.indexOf(name) + 1; });
-  var who = Session.getActiveUser().getEmail() || '（不明）', now = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd HH:mm');
+  var who = requireUser_().name || '（不明）', now = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd HH:mm');
   decisions.forEach(function (d) {
     var r = sh.getRange(d.row, 1, 1, PENDING_HEADER.length).getDisplayValues()[0];
     var parsed; try { parsed = JSON.parse(r[col['資料'] - 1]); } catch (e) { return; }
@@ -368,6 +480,7 @@ function applyDecisions_(decisions) {
 // value 是要寫進去的值（講者的版本，或揪松團「改一下再採用」後的版本）。
 // 一樣先比對：那一列被別人動過、或連結碼已經換人（講題被搬走、停用），就整批不寫
 function api_review(payload) {
+  requireUser_();
   var start = Date.now();
   return withLock_(function () {
     var tk = talks_(), ref = payload.talkRef;
@@ -401,6 +514,7 @@ function api_review(payload) {
 // 有一處對不上就整批不寫，不會存一半。
 // 寫法：這場原本佔的講題列（由上往下）是位子，依新順序填回去；多出來的插在最後一列後面，少的從下面刪掉
 function api_saveEventAll(payload) {
+  requireUser_();
   var start = Date.now();
   return withLock_(function () {
     var ev = events_(), tk = talks_();
@@ -507,6 +621,7 @@ function deleteRowSafe_(t, rowNum) {
 
 // 刪除一整場：場次那列＋這場所有講題列。跟存檔一樣先全部比對，有一處被別人動過就整批不刪
 function api_deleteEvent(payload) {
+  requireUser_();
   var start = Date.now();
   return withLock_(function () {
     var ev = events_(), tk = talks_(), ref = payload.eventRef, known = payload.knownRefs || [];
@@ -529,6 +644,7 @@ function api_deleteEvent(payload) {
 
 // 前端存檔成功後另外呼叫、不等它。有人正在存就跳過：下一次存檔會再重建
 function api_rebuildRundown() {
+  requireUser_();
   var start = Date.now();
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) return { skipped: true };
@@ -649,4 +765,4 @@ function rebuildRundown_() {
 }
 
 // 手動重建 rundown（在 Apps Script 編輯器裡執行，或之後掛定時觸發）
-function rebuildRundown() { rebuildRundown_(); }
+function rebuildRundown() { requireUser_(); rebuildRundown_(); }

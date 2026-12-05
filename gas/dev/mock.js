@@ -100,6 +100,31 @@
     api_rebuildRundown: function () { return { ms: 0 }; },
   };
 
+  // 連結版：編輯者名單與 api_call（驗連結碼再轉給真正的函式），規則跟 Code.js 一樣
+  var editors = [
+    { row: 2, name: '管理員', key: 'a'.repeat(32), admin: true, enabled: true, created: '2026-12-05 10:00', lastUsed: '2026-12-05 11:20' },
+    { row: 3, name: '小明', key: 'b'.repeat(32), admin: false, enabled: true, created: '2026-12-05 10:05', lastUsed: '' },
+  ];
+  var me = null;
+  function edList() { return { editors: JSON.parse(JSON.stringify(editors)), linkBase: 'https://script.google.com/macros/s/OWNER/exec', me: me ? me.name : 'preview@example.org' }; }
+  function needAdmin() { if (me && !me.admin) throw new Error('AUTH:只有管理者可以管理編輯者。'); }
+  api.api_editors = function () { needAdmin(); return edList(); };
+  api.api_editorAdd = function (name, admin) {
+    needAdmin(); if (!String(name).trim()) throw new Error('請填名字');
+    editors.push({ row: editors.length + 2, name: name, key: Array.from({ length: 32 }, function () { return '0123456789abcdef'[Math.floor(Math.random() * 16)]; }).join(''), admin: !!admin, enabled: true, created: '2026-12-05 12:00', lastUsed: '' });
+    return edList();
+  };
+  api.api_editorSet = function (row, key, patch) {
+    needAdmin(); var e = editors.filter(function (x) { return x.row === row && x.key === key; })[0];
+    if (!e) throw new Error('STALE:編輯者名單剛被改過'); if (patch.enabled != null) e.enabled = patch.enabled; if (patch.admin != null) e.admin = patch.admin; return edList();
+  };
+  var baseBoot = api.api_bootstrap;
+  api.api_bootstrap = function () { var r = baseBoot(); r.admin = me ? me.admin : true; r.viaLink = !!me; r.user = me ? me.name : r.user; return r; };
+  api.api_call = function (key, fn, args) {
+    var who = editors.filter(function (e) { return e.key === key && e.enabled; })[0];
+    if (!who) throw new Error('AUTH:這條編輯連結已經停用或不存在。請跟管理者要一條新的。');
+    me = who; return api[fn].apply(null, args || []);
+  };
   function runner(ok, bad) {
     var target = {};
     Object.keys(api).forEach(function (fn) {
