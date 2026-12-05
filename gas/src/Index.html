@@ -60,7 +60,7 @@
   .follow-note { font-size: 12.5px; color: var(--muted); text-align: center; padding: 6px 12px; background: var(--mark); }
   .shell:not([data-mode=""]) .list-pane { display: none; }
   @media (min-width: 960px) {
-    .shell { grid-template-columns: 380px 1fr; }
+    .shell { grid-template-columns: 400px 1fr; } /* 380 會把標題「AI Monday 編輯器」切掉 */
     .shell .list-pane, .shell .main-pane { display: flex !important; }
     .list-pane { border-right: 1px solid var(--line); }
     .main-pane .back-list { display: none; }
@@ -69,6 +69,9 @@
   .bar { height: var(--bar); flex: none; display: flex; align-items: center; gap: 4px; padding: 0 8px; background: var(--surface); border-bottom: 1px solid var(--line); }
   .brand { display: flex; align-items: center; gap: 8px; letter-spacing: -.01em; }
   .brand .logo { width: 28px; height: 28px; flex: none; }
+  /* 窄手機：按鈕縮一點讓標題放得下；再窄就只留 logo */
+  @media (max-width: 389px) { .bar { gap: 2px; } .bar .icon-btn { width: 40px; } .bar h1.brand { font-size: 16px; } }
+  @media (max-width: 339px) { .brand-t { display: none; } }
   @media (max-width: 359px) { .bar h1 .t-series { display: none; } }
   .bar h1 { flex: 1; margin: 0 4px; font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .icon-btn { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border: 0; background: none; border-radius: var(--r-sm); color: var(--muted); }
@@ -561,7 +564,7 @@
     // 試算表裡（側邊欄、浮動視窗）Google 自己的標題列已經寫著「AI Monday 編輯器」，這裡不再重複，只留按鈕
     // 跟網站同一個 logo：藍底「AI」方塊＋Monday。試算表裡 Google 的標題列已經寫了「編輯器」，這裡不重複
     // 試算表裡只留 logo：Google 的標題列已經寫著「AI Monday 編輯器」
-    var head = '<header class="bar"><h1 class="brand"' + (SIDEBAR ? ' aria-label="AI Monday 編輯器"' : '') + '>' + I.logo + (SIDEBAR ? '' : 'AI Monday 編輯器') + '</h1>' + sizeTools() + people + sheet +
+    var head = '<header class="bar"><h1 class="brand"' + (SIDEBAR ? ' aria-label="AI Monday 編輯器"' : '') + '>' + I.logo + (SIDEBAR ? '' : '<span class="brand-t">AI Monday 編輯器</span>') + '</h1>' + sizeTools() + people + sheet +
       '<button class="icon-btn theme-btn" data-act="theme" aria-label="切換深色／淺色">' + I.theme + '</button>' +
       '<button class="icon-btn' + (state.refreshing ? ' spin' : '') + '" data-act="refresh" aria-label="從試算表重新讀取">' + I.reload + '</button></header>';
     var body;
