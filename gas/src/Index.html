@@ -52,6 +52,13 @@
   .sizes { display: inline-flex; gap: 2px; background: var(--line); border-radius: 8px; padding: 2px; margin-right: 2px; flex: none; }
   .sizes button { border: 0; background: none; border-radius: 6px; height: 30px; min-width: 32px; font-size: 13px; color: var(--muted); }
   .sizes button[aria-pressed="true"] { background: var(--surface); color: var(--text); font-weight: 600; }
+  /* 側邊欄：點到的那一欄在編輯器裡的對應欄位，外框亮一下，之後保持強調色 */
+  /* 框內留空間，再用負的邊距抵銷：加上外框時，欄位本身的位置一點都不動 */
+  .field.glow { border-radius: 10px; outline: 2px solid var(--accent); outline-offset: 0; padding: 6px 8px; margin: -6px -8px 8px; }
+  .block-body > .field.glow:first-child { margin-top: 6px; }
+  .glow.pulse { animation: glow 1.1s ease-out 1; }
+  @keyframes glow { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); } 60% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent) 0%, transparent); } 100% { box-shadow: none; } }
+  @media (prefers-reduced-motion: reduce) { .glow.pulse { animation: none; } }
   .follow-note { font-size: 12.5px; color: var(--muted); text-align: center; padding: 6px 12px; background: var(--mark); }
   .shell:not([data-mode=""]) .list-pane { display: none; }
   @media (min-width: 960px) {
@@ -451,7 +458,7 @@
   }
   function hasNewInput() { var m = state.model; return JSON.stringify(m.event) !== m.orig.event || m.talks.some(function (t) { return !talkIsEmpty(talkPayload(t.data)); }); }
   function openEvent(key, push) {
-    state.sel = key; state.mode = 'event'; state.model = buildModel(key); state.guard = null; state.swiped = null; state.confirmDelete = false; state.errors = null; state.stale = false;
+    state.sel = key; state.mode = 'event'; state.model = buildModel(key); state.guard = null; state.swiped = null; state.confirmDelete = false; state.glow = null; state.errors = null; state.stale = false;
     if (push !== false) { try { google.script.history.push({ mode: 'event', sel: key }); } catch (e) {} }
     render({ resetMain: true }); checkSite();
   }
@@ -1033,6 +1040,7 @@
 
     app.querySelectorAll('textarea').forEach(grow);
     app.querySelectorAll('.chips').forEach(fadeChips);
+    if (state.glow) markGlow(false);
     app.querySelectorAll('[data-scroll]').forEach(function (el) {
       var k = el.dataset.scroll;
       if (k === 'main' && opt.resetMain) return;
@@ -1366,7 +1374,6 @@
     if (sig === lastSel && !state.held) return;
     lastSel = sig;
     if (!eventByKey(sel.key)) return;
-    glow(sel);
     // 看得到的回饋：頂端跑一下進度條、內容變淡，再換成新的那一場（被沒存的修改擋住時不用）
     if (!needsGuard() || (state.mode === 'event' && state.sel === sel.key)) {
       state.following = true; render();
@@ -1374,6 +1381,51 @@
       return;
     }
     doFollow(sel);
+  }
+  // 點到的那一欄 → 編輯器裡的哪個欄位、在哪個分頁
+  var MORE_FIELDS = {
+    t: ['affiliations', 'speaker_urls', 'slides_url', 'video', 'license', 'keywords', 'link_code'],
+    e: ['series', 'theme', 'notes_url', 'promotions', 'sponsor', 'memo'],
+  };
+  function fieldSelector(scope, field) {
+    var s = '[data-s="' + scope + '"]';
+    if (scope === 'e') {
+      if (field === 'status' || field === 'format' || field === 'series') return '[data-chip="' + field + '"]' + s;
+      if (field === 'promotions') return '#promo-list, [data-act=add-promo]';
+      return '[data-f="' + field + '"]' + s;
+    }
+    if (field === 'speakers') return '[data-sp="name"]' + s;
+    if (field === 'affiliations' || field === 'speaker_urls') return '#sp-list-' + scope;
+    if (field === 'license') return '[data-chip="license"]' + s;
+    if (field === 'link_code') return '#b-' + scope + ' .link-url, #b-' + scope + ' [data-act=link-create]';
+    return '[data-f="' + field + '"]' + s;
+  }
+  // 把那個欄位標出來：外框發亮（亮一下，之後保持強調色），直到點了別格
+  function markGlow(scroll) {
+    app.querySelectorAll('.glow').forEach(function (el) { el.classList.remove('glow', 'pulse'); });
+    var g = state.glow; if (!g) return;
+    var el = app.querySelector(fieldSelector(g.scope, g.field));
+    if (!el) return;
+    var box = el.closest('.field') || el;
+    box.classList.add('glow');
+    if (scroll) {
+      box.classList.add('pulse'); // 只有換到新欄位那一下才閃，之後重畫只留外框
+      var body = app.querySelector('[data-scroll=main]');
+      if (body) body.scrollTop += box.getBoundingClientRect().top - body.getBoundingClientRect().top - body.clientHeight / 3;
+    }
+  }
+  function focusField(sel) {
+    var m = state.model;
+    if (!m || !sel.field) { if (state.glow) { state.glow = null; markGlow(false); } return; }
+    if (sel.kind === 'talk') {
+      var t = m.talks[sel.i]; if (!t || t.deleted) return;
+      t.tab = MORE_FIELDS.t.indexOf(sel.field) >= 0 ? 'more' : 'basic';
+      state.glow = { scope: String(t.uid), field: sel.field };
+    } else {
+      m.eventTab = MORE_FIELDS.e.indexOf(sel.field) >= 0 ? 'more' : 'basic';
+      state.glow = { scope: 'e', field: sel.field };
+    }
+    render(); markGlow(true);
   }
   function doFollow(sel) {
     var sameEvent = state.mode === 'event' && state.sel === sel.key;
@@ -1385,15 +1437,8 @@
     if (sel.kind === 'talk' && state.model) {
       var t = state.model.talks[sel.i];
       if (t && !t.open && !t.deleted) openOnly(t.uid);
-    } else if (sel.kind === 'event' && state.model && !sameEvent) openOnly('e');
-  }
-  // rundown 裡讓正在編輯的那一列發光（換別的就還原）；只在選到的東西變了才叫，不用等它
-  var glowSig = '';
-  function glow(sel) {
-    var sig = sel ? sel.key + '|' + (sel.kind === 'talk' ? sel.i : '') : '';
-    if (sig === glowSig) return;
-    glowSig = sig;
-    try { google.script.run.withFailureHandler(function () {}).api_highlight(sel ? { kind: sel.kind, key: sel.key, i: sel.i } : null); } catch (e) {}
+    } else if (sel.kind === 'event' && state.model && (!sameEvent || (sel.field && !state.model.eventOpen))) openOnly('e');
+    focusField(sel);
   }
   // 側邊欄沒辦法直接知道點了哪一格，只能一直問，每問一次就是一趟來回。
   // 兩條輪詢錯開跑（各自回來就接著問），偵測到換格子的平均等待大約再少一半
@@ -1407,8 +1452,6 @@
   if (SIDEBAR) {
     if (EMBED === 'dialog') { var sz = 'm'; try { sz = localStorage.getItem('dialogSize') || 'm'; } catch (e) {} if (sz !== 'm') setSize(sz); else state.size = 'm'; }
     setTimeout(poll, 200); setTimeout(poll, 500);
-    // 關掉側邊欄時把發光還原（瀏覽器不一定讓這一下跑完；漏掉的話下次重新產生 rundown 也會清掉）
-    window.addEventListener('pagehide', function () { glow(null); });
   }
 
   // ---------- 開頁 ----------

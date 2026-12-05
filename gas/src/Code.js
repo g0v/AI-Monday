@@ -161,20 +161,33 @@ function embedded_(mode) {
 function showSidebar() { requireUser_(); SpreadsheetApp.getUi().showSidebar(embedded_('sidebar')); }
 // 浮動視窗：不擋試算表操作、可以拖著移動；大小由視窗裡的「窄／中／寬」按鈕用 google.script.host.setWidth 改
 function showDialog() { requireUser_(); SpreadsheetApp.getUi().showModelessDialog(embedded_('dialog').setWidth(560).setHeight(760), 'AI Monday 編輯器'); }
-// 目前選到的儲存格對應什麼：{ kind: 'event'|'talk', key: 場次代號, i: 這場的第幾個講題 }，對不到就是 null
+// 目前選到的儲存格對應什麼：{ kind: 'event'|'talk', key: 場次代號, i: 這場的第幾個講題, field: 對應的欄位 }，對不到就是 null。
+// field 讓編輯器把那個欄位標出來（切到它的分頁、捲過去、外框發亮）
+var RUNDOWN_FIELDS = {
+  talk: [null, null, 'speakers', 'title', 'duration_min', 'slides_url', 'video', 'license'],
+  event: ['date', null, 'status', 'theme', null, null, null, null],
+  promo: [null, null, 'promotions', 'promotions', 'promotions', 'promotions', 'promotions', 'promotions'],
+};
 function api_selection() {
   requireUser_();
-  var sh = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet(), row = sh.getActiveRange().getRow(), name = sh.getName();
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet(), cell = sh.getActiveRange(), row = cell.getRow(), col = cell.getColumn(), name = sh.getName();
   if (row < 2) return null;
   if (name === SHEET_RUNDOWN) {
-    var v = sh.getRange(row, RUNDOWN_HEADER.length + 1).getDisplayValue();
-    try { var m = JSON.parse(v); return m.kind === 'promo' ? { kind: 'event', key: m.key } : m; } catch (e) { return null; }
+    var v = sh.getRange(row, RUNDOWN_HEADER.length + 1).getDisplayValue(), m;
+    try { m = JSON.parse(v); } catch (e) { return null; }
+    if (!m || !m.key) return null;
+    if (m.top) return { kind: 'event', key: m.key, field: m.field || null }; // 最上面的單場講座區塊
+    var field = (RUNDOWN_FIELDS[m.kind] || [])[col - 1] || null;
+    return m.kind === 'talk' ? { kind: 'talk', key: m.key, i: m.i, field: field } : { kind: 'event', key: m.key, field: field };
   }
   var header = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0];
+  var colName = String(header[col - 1] || '').replace(/\s+/g, '');
+  var fieldOf = function (cols) { var f = null; Object.keys(cols).forEach(function (k) { if (cols[k] === colName) f = k; }); return f; };
   if (name === SHEET_EVENTS) {
     var kc = headerIndex(header, EVENT_COLS).key;
     var key = kc >= 0 ? sh.getRange(row, kc + 1).getDisplayValue() : '';
-    return key ? { kind: 'event', key: key } : null;
+    var ef = fieldOf(EVENT_COLS);
+    return key ? { kind: 'event', key: key, field: ef === 'key' ? null : ef } : null;
   }
   if (name === SHEET_TALKS) {
     var ec = headerIndex(header, TALK_COLS).event_key;
@@ -182,43 +195,11 @@ function api_selection() {
     var keys = sh.getRange(2, ec + 1, row - 1, 1).getDisplayValues().map(function (r) { return r[0]; });
     var k = keys[keys.length - 1];
     if (!k) return null;
+    var tf = fieldOf(TALK_COLS);
     // 這場的第幾個講題＝這一列以上、同一場的列數（預留的空位也算，跟編輯器裡的順序一致）
-    return { kind: 'talk', key: k, i: keys.filter(function (x) { return x === k; }).length - 1 };
+    return { kind: 'talk', key: k, i: keys.filter(function (x) { return x === k; }).length - 1, field: tf === 'event_key' ? null : tf };
   }
   return null;
-}
-
-// 正在編輯的東西在 rundown 裡「發光」：那一列（講題）或那一塊（場次）暫時換成亮黃底，換別的就還原。
-// 這是真的改了格式，同時開著試算表的人都看得到，所以只動 rundown（本來就是程式產生的分頁）。
-// 原本的底色記在文件屬性；rundown 重新產生時會一起清掉，避免拿舊的列號去還原
-var HL_COLOR = '#ffe58a';
-function api_highlight(sel) {
-  requireUser_();
-  var sh = book_().getSheetByName(SHEET_RUNDOWN);
-  if (!sh) return null;
-  var props = PropertiesService.getDocumentProperties(), prev = props.getProperty('hl');
-  if (prev) { try { var p = JSON.parse(prev); sh.getRange(p.a1).setBackgrounds(p.bg); } catch (e) {} props.deleteProperty('hl'); }
-  if (!sel) return null;
-  var W = RUNDOWN_HEADER.length, last = sh.getLastRow();
-  if (last < 2) return null;
-  var map = sh.getRange(1, W + 1, last, 1).getValues(), rows = [];
-  map.forEach(function (r, i) {
-    var m; try { m = JSON.parse(r[0]); } catch (e) { return; }
-    if (!m || m.key !== sel.key || i < 2) return;
-    if (sel.kind === 'talk' ? (m.kind === 'talk' && m.i === sel.i) : m.kind !== 'today') rows.push(i + 1);
-  });
-  // 單場講座區塊不算（它也記著場次代號，但不是表格裡的那一塊）
-  rows = rows.filter(function (r) { return r > headRow_(sh, map); });
-  if (!rows.length) return null;
-  var range = sh.getRange(rows[0], 2, rows[rows.length - 1] - rows[0] + 1, W - 1); // 不含最左邊合併的日期格
-  props.setProperty('hl', JSON.stringify({ a1: range.getA1Notation(), bg: range.getBackgrounds() }));
-  range.setBackground(HL_COLOR);
-  return range.getA1Notation();
-}
-function headRow_(sh, map) {
-  var vals = sh.getRange(1, 1, map.length, 1).getDisplayValues();
-  for (var i = 0; i < vals.length; i++) if (vals[i][0] === RUNDOWN_HEADER[0]) return i + 1;
-  return 1;
 }
 
 // 給 Index.html 的 <?!= include_('LibClient') ?> 用
@@ -659,7 +640,6 @@ var RUNDOWN_MAP_HEADER = '（編輯器用）';
 var C = { ink: '#18181b', accent: '#2f55d4', soft: '#e7ecfc', mark: '#fff1b8', line: '#c4c4cc', muted: '#5d5d68' };
 
 function rebuildRundown_() {
-  try { PropertiesService.getDocumentProperties().deleteProperty('hl'); } catch (e) {} // 整頁重寫，舊的發光位置作廢
   var d = dataset_(events_(), talks_());
   var events = d.events.slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
   var out = buildRundown(events, d.talks); // 預留的空位也照樣列出，顯示「（待邀約）」
@@ -684,7 +664,7 @@ function rebuildRundown_() {
   top.forEach(function (r) {
     var row = blank();
     if (r.type === 'label') { row[0] = r.label; row[1] = r.text; } else row[0] = r.text;
-    row[W] = next ? JSON.stringify({ kind: 'event', key: next.key }) : '';
+    row[W] = next ? JSON.stringify({ kind: 'event', key: next.key, top: true, field: r.type === 'title' ? 'date' : r.type === 'line' ? 'meeting_url' : r.label === '今日講題' ? 'theme' : null }) : '';
     matrix.push(row);
   });
   if (top.length) matrix.push(blank());
@@ -757,6 +737,8 @@ function rebuildRundown_() {
 
   [110, 56, 180, 360, 48, 160, 160, 80].forEach(function (w, i) { sh.setColumnWidth(i + 1, w); });
   sh.hideColumns(WM);
+  // 用不到的欄（J 以後）刪掉，畫面只剩 rundown 本身
+  if (sh.getMaxColumns() > WM) sh.deleteColumns(WM + 1, sh.getMaxColumns() - WM);
 
   // 只是提醒，不是鎖死：這頁每次存檔都會被重寫，直接改會被蓋掉
   if (!sh.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) {

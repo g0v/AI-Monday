@@ -96,7 +96,6 @@
     },
     // 側邊欄：測試時用 window.__SEL 假裝選到某一格
     api_selection: function () { return window.__SEL || null; },
-    api_highlight: function (sel) { (window.__GLOW = window.__GLOW || []).push(sel); return null; },
     api_rebuildRundown: function () { return { ms: 0 }; },
   };
 
