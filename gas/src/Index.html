@@ -49,11 +49,13 @@
   .sizes button { border: 0; background: none; border-radius: 6px; height: 30px; min-width: 32px; font-size: 13px; color: var(--muted); }
   .sizes button[aria-pressed="true"] { background: var(--surface); color: var(--text); font-weight: 600; }
   /* 側邊欄：點到的那一欄在編輯器裡的對應欄位，外框亮一下，之後保持強調色 */
-  /* 框內留空間，再用負的邊距抵銷：加上外框時，欄位本身的位置一點都不動 */
-  .field.glow { border-radius: 10px; outline: 2px solid var(--accent); outline-offset: 0; padding: 6px 8px; margin: -6px -8px 8px; }
-  .block-body > .field.glow:first-child { margin-top: 6px; }
+  /* 只亮輸入的地方；用 outline 畫，不佔空間，畫面不會動 */
+  .glow { outline: 2px solid var(--accent); outline-offset: 1px; }
+  input.glow, textarea.glow { border-color: transparent; }
+  .chips-wrap.glow { border-radius: 999px; outline-offset: 3px; }
+  .sprow.glow { outline-offset: 0; }
   .glow.pulse { animation: glow 1.1s ease-out 1; }
-  @keyframes glow { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); } 60% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent) 0%, transparent); } 100% { box-shadow: none; } }
+  @keyframes glow { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); } 60% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 0%, transparent); } 100% { box-shadow: none; } }
   @media (prefers-reduced-motion: reduce) { .glow.pulse { animation: none; } }
   .follow-note { font-size: 12.5px; color: var(--muted); text-align: center; padding: 6px 12px; background: var(--mark); }
   .shell:not([data-mode=""]) .list-pane { display: none; }
@@ -1397,27 +1399,30 @@
     var s = '[data-s="' + scope + '"]';
     if (scope === 'e') {
       if (field === 'status' || field === 'format' || field === 'series') return '[data-chip="' + field + '"]' + s;
-      if (field === 'promotions') return '#promo-list, [data-act=add-promo]';
+      if (field === 'promotions') return '#promo-list textarea';
       return '[data-f="' + field + '"]' + s;
     }
     if (field === 'speakers') return '[data-sp="name"]' + s;
-    if (field === 'affiliations' || field === 'speaker_urls') return '#sp-list-' + scope;
+    if (field === 'affiliations' || field === 'speaker_urls') return '#sp-list-' + scope + ' .sprow';
     if (field === 'license') return '[data-chip="license"]' + s;
     if (field === 'link_code') return '#b-' + scope + ' .link-url, #b-' + scope + ' [data-act=link-create]';
     return '[data-f="' + field + '"]' + s;
   }
-  // 把那個欄位標出來：外框發亮（亮一下，之後保持強調色），直到點了別格
+  // 把那個欄位標出來：只亮輸入的地方（輸入框、那排選項、講者那幾列），不框整個欄位。
+  // 亮一下，之後保持強調色外框，直到點了別格
   function markGlow(scroll) {
     app.querySelectorAll('.glow').forEach(function (el) { el.classList.remove('glow', 'pulse'); });
     var g = state.glow; if (!g) return;
-    var el = app.querySelector(fieldSelector(g.scope, g.field));
-    if (!el) return;
-    var box = el.closest('.field') || el;
-    box.classList.add('glow');
+    var targets = [];
+    app.querySelectorAll(fieldSelector(g.scope, g.field)).forEach(function (el) {
+      var t = el.matches('[data-chip]') ? el.closest('.chips-wrap') : el; // 選項：亮整排，不是單一顆
+      if (t && targets.indexOf(t) < 0) targets.push(t);
+    });
+    if (!targets.length) return;
+    targets.forEach(function (t) { t.classList.add('glow'); if (scroll) t.classList.add('pulse'); }); // 只有換到新欄位那一下才閃
     if (scroll) {
-      box.classList.add('pulse'); // 只有換到新欄位那一下才閃，之後重畫只留外框
-      var body = app.querySelector('[data-scroll=main]');
-      if (body) body.scrollTop += box.getBoundingClientRect().top - body.getBoundingClientRect().top - body.clientHeight / 3;
+      var body = app.querySelector('[data-scroll=main]'), first = targets[0];
+      if (body) body.scrollTop += first.getBoundingClientRect().top - body.getBoundingClientRect().top - body.clientHeight / 3;
     }
   }
   function focusField(sel) {
