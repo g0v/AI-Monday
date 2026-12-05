@@ -553,7 +553,8 @@
   function listPane() {
     var sheet = !SIDEBAR && state.boot && state.boot.sheetUrl ? '<a class="icon-btn" href="' + esc(state.boot.sheetUrl) + '" target="_blank" rel="noopener" aria-label="開啟試算表" title="開啟試算表">' + I.sheet + '</a>' : '';
     var people = state.boot && state.boot.admin && state.boot.data ? '<button class="icon-btn" data-act="open-editors" aria-label="管理編輯者" title="管理編輯者">' + I.people + '</button>' : '';
-    var head = '<header class="bar"><h1>AI Monday 編輯器</h1>' + sizeTools() + people + sheet +
+    // 試算表裡（側邊欄、浮動視窗）Google 自己的標題列已經寫著「AI Monday 編輯器」，這裡不再重複，只留按鈕
+    var head = '<header class="bar"><h1>' + (SIDEBAR ? '' : 'AI Monday 編輯器') + '</h1>' + sizeTools() + people + sheet +
       '<button class="icon-btn theme-btn" data-act="theme" aria-label="切換深色／淺色">' + I.theme + '</button>' +
       '<button class="icon-btn' + (state.refreshing ? ' spin' : '') + '" data-act="refresh" aria-label="從試算表重新讀取">' + I.reload + '</button></header>';
     var body;
