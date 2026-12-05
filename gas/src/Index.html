@@ -69,6 +69,7 @@
   .bar { height: var(--bar); flex: none; display: flex; align-items: center; gap: 4px; padding: 0 8px; background: var(--surface); border-bottom: 1px solid var(--line); }
   .brand { display: flex; align-items: center; gap: 8px; letter-spacing: -.01em; }
   .brand .mark { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: var(--r-sm); background: var(--accent); color: #fff; font: 600 12.8px/1 ui-monospace, 'SFMono-Regular', Menlo, monospace; }
+  @media (max-width: 359px) { .bar h1 .t-series { display: none; } }
   .bar h1 { flex: 1; margin: 0 4px; font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .icon-btn { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border: 0; background: none; border-radius: var(--r-sm); color: var(--muted); }
   .icon-btn:hover { color: var(--text); }
@@ -608,7 +609,9 @@
     }
     var m = state.model, ev = m.event;
     var title = m.isNew ? '新增場次' : (validDateLike(ev.date) ? md(ev.date) + ' ' + ev.series : '場次');
-    var bar = '<header class="bar"><button class="icon-btn back-list" data-act="back" aria-label="返回">' + I.back + '</button><h1>' + esc(title) + '</h1>' + siteBtn() + embedTools() +
+    // 標題：日期＋系列。特別窄（300px 的側邊欄）時只留日期，看得出在改哪一場最要緊
+    var titleHtml = m.isNew || !validDateLike(ev.date) ? esc(title) : esc(md(ev.date)) + '<span class="t-series"> ' + esc(ev.series) + '</span>';
+    var bar = '<header class="bar"><button class="icon-btn back-list" data-act="back" aria-label="返回">' + I.back + '</button><h1 title="' + esc(title) + '">' + titleHtml + '</h1>' + siteBtn() +
       (m.isNew ? '' : '<button class="icon-btn" data-act="ask-delete-event" aria-label="刪除這一場" title="刪除這一場">' + I.trash + '</button>') + '</header>';
     var top = state.errors ? '<div class="errors" role="alert">' + esc(state.errors) + (state.stale ? '<br><button data-act="reload">放棄我的修改，重新讀取</button>' : '') + '</div>' : '';
     if (SIDEBAR && state.held) top = '<div class="follow-note">你選了別的場次；這場有修改還沒存，存完才會跟著切換</div>' + top;
@@ -627,14 +630,7 @@
       return '<button type="button" data-act="size" data-v="' + z[0] + '" aria-pressed="' + (state.size === z[0]) + '">' + z[1] + '</button>';
     }).join('') + '</span>';
   }
-  // 單欄時列表不在畫面上，右邊的標題列也要有深淺色與視窗大小；兩欄時列表的標題列已經有了
-  function embedTools() {
-    if (!SIDEBAR || wide.matches) return '';
-    var size = EMBED === 'dialog' ? '<span class="sizes" role="group" aria-label="視窗大小">' + [['s', '窄'], ['m', '中'], ['l', '寬']].map(function (z) {
-      return '<button type="button" data-act="size" data-v="' + z[0] + '" aria-pressed="' + (state.size === z[0]) + '">' + z[1] + '</button>';
-    }).join('') + '</span>' : '';
-    return size + '<button class="icon-btn theme-btn" data-act="theme" aria-label="切換深色／淺色">' + I.theme + '</button>';
-  }
+  // 視窗大小、深淺色只放在列表的標題列：編輯頁的標題列留給場次名稱，窄的時候才看得出在改哪一場
   function validDateLike(s) { return /^\d{4}-\d{2}-\d{2}$/.test(s || ''); }
 
   function foot() {
@@ -878,7 +874,7 @@
   }
   function editorsPane() {
     var ed = state.eds || {}, list = ed.list;
-    var bar = '<header class="bar"><button class="icon-btn back-list" data-act="back" aria-label="返回">' + I.back + '</button><h1>編輯者</h1>' + embedTools() + '</header>';
+    var bar = '<header class="bar"><button class="icon-btn back-list" data-act="back" aria-label="返回">' + I.back + '</button><h1>編輯者</h1></header>';
     var top = state.errors ? '<div class="errors" role="alert">' + esc(state.errors) + '</div>' : '';
     var add = '<div class="card"><div class="field" style="margin-bottom:10px"><label for="ed-name">新增一位編輯者</label>' +
       '<input id="ed-name" type="text" data-ed="name" value="' + esc(ed.newName || '') + '" placeholder="名字或暱稱" autocomplete="off"></div>' +
