@@ -82,6 +82,38 @@ function api_selection() {
   return null;
 }
 
+// 正在編輯的東西在 rundown 裡「發光」：那一列（講題）或那一塊（場次）暫時換成亮黃底，換別的就還原。
+// 這是真的改了格式，同時開著試算表的人都看得到，所以只動 rundown（本來就是程式產生的分頁）。
+// 原本的底色記在文件屬性；rundown 重新產生時會一起清掉，避免拿舊的列號去還原
+var HL_COLOR = '#ffe58a';
+function api_highlight(sel) {
+  var sh = book_().getSheetByName(SHEET_RUNDOWN);
+  if (!sh) return null;
+  var props = PropertiesService.getDocumentProperties(), prev = props.getProperty('hl');
+  if (prev) { try { var p = JSON.parse(prev); sh.getRange(p.a1).setBackgrounds(p.bg); } catch (e) {} props.deleteProperty('hl'); }
+  if (!sel) return null;
+  var W = RUNDOWN_HEADER.length, last = sh.getLastRow();
+  if (last < 2) return null;
+  var map = sh.getRange(1, W + 1, last, 1).getValues(), rows = [];
+  map.forEach(function (r, i) {
+    var m; try { m = JSON.parse(r[0]); } catch (e) { return; }
+    if (!m || m.key !== sel.key || i < 2) return;
+    if (sel.kind === 'talk' ? (m.kind === 'talk' && m.i === sel.i) : m.kind !== 'today') rows.push(i + 1);
+  });
+  // 單場講座區塊不算（它也記著場次代號，但不是表格裡的那一塊）
+  rows = rows.filter(function (r) { return r > headRow_(sh, map); });
+  if (!rows.length) return null;
+  var range = sh.getRange(rows[0], 2, rows[rows.length - 1] - rows[0] + 1, W - 1); // 不含最左邊合併的日期格
+  props.setProperty('hl', JSON.stringify({ a1: range.getA1Notation(), bg: range.getBackgrounds() }));
+  range.setBackground(HL_COLOR);
+  return range.getA1Notation();
+}
+function headRow_(sh, map) {
+  var vals = sh.getRange(1, 1, map.length, 1).getDisplayValues();
+  for (var i = 0; i < vals.length; i++) if (vals[i][0] === RUNDOWN_HEADER[0]) return i + 1;
+  return 1;
+}
+
 // 給 Index.html 的 <?!= include_('LibClient') ?> 用
 function include_(name) { return HtmlService.createHtmlOutputFromFile(name).getContent(); }
 
@@ -511,6 +543,7 @@ var RUNDOWN_MAP_HEADER = '（編輯器用）';
 var C = { ink: '#18181b', accent: '#2f55d4', soft: '#e7ecfc', mark: '#fff1b8', line: '#c4c4cc', muted: '#5d5d68' };
 
 function rebuildRundown_() {
+  try { PropertiesService.getDocumentProperties().deleteProperty('hl'); } catch (e) {} // 整頁重寫，舊的發光位置作廢
   var d = dataset_(events_(), talks_());
   var events = d.events.slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
   var out = buildRundown(events, d.talks); // 預留的空位也照樣列出，顯示「（待邀約）」

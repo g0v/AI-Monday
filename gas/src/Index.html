@@ -1288,6 +1288,7 @@
     if (sig === lastSel && !state.held) return;
     lastSel = sig;
     if (!eventByKey(sel.key)) return;
+    glow(sel);
     // 看得到的回饋：頂端跑一下進度條、內容變淡，再換成新的那一場（被沒存的修改擋住時不用）
     if (!needsGuard() || (state.mode === 'event' && state.sel === sel.key)) {
       state.following = true; render();
@@ -1308,18 +1309,28 @@
       if (t && !t.open && !t.deleted) openOnly(t.uid);
     } else if (sel.kind === 'event' && state.model && !sameEvent) openOnly('e');
   }
-  // 側邊欄沒辦法直接知道點了哪一格，只能一直問。上一次回來就接著問下一次（中間只隔一下），
-  // 不用固定間隔：等待時間大約就是一次來回，不會再多等一個間隔
+  // rundown 裡讓正在編輯的那一列發光（換別的就還原）；只在選到的東西變了才叫，不用等它
+  var glowSig = '';
+  function glow(sel) {
+    var sig = sel ? sel.key + '|' + (sel.kind === 'talk' ? sel.i : '') : '';
+    if (sig === glowSig) return;
+    glowSig = sig;
+    try { google.script.run.withFailureHandler(function () {}).api_highlight(sel ? { kind: sel.kind, key: sel.key, i: sel.i } : null); } catch (e) {}
+  }
+  // 側邊欄沒辦法直接知道點了哪一格，只能一直問，每問一次就是一趟來回。
+  // 兩條輪詢錯開跑（各自回來就接著問），偵測到換格子的平均等待大約再少一半
   function poll() {
     if (document.visibilityState !== 'visible' || state.busy) { setTimeout(poll, 600); return; }
     try {
-      google.script.run.withSuccessHandler(function (sel) { follow(sel); setTimeout(poll, 250); })
+      google.script.run.withSuccessHandler(function (sel) { follow(sel); setTimeout(poll, 60); })
         .withFailureHandler(function () { setTimeout(poll, 2000); }).api_selection();
     } catch (e) { setTimeout(poll, 2000); }
   }
   if (SIDEBAR) {
     if (EMBED === 'dialog') { var sz = 'm'; try { sz = localStorage.getItem('dialogSize') || 'm'; } catch (e) {} if (sz !== 'm') setSize(sz); else state.size = 'm'; }
-    setTimeout(poll, 300);
+    setTimeout(poll, 200); setTimeout(poll, 500);
+    // 關掉側邊欄時把發光還原（瀏覽器不一定讓這一下跑完；漏掉的話下次重新產生 rundown 也會清掉）
+    window.addEventListener('pagehide', function () { glow(null); });
   }
 
   // ---------- 開頁 ----------
