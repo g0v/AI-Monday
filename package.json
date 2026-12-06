@@ -9,7 +9,11 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
-    "preview": "astro preview"
+    "preview": "astro preview",
+    "gas:test": "node --test gas/test/lib.test.mjs gas/test/code.test.mjs",
+    "gas:push": "node gas/build.mjs && cd gas && npx -y @google/clasp@3.4.1 push --force",
+    "speaker:push": "node gas/build.mjs && cd gas-speaker && npx -y @google/clasp@3.4.1 push --force",
+    "bound:push": "node gas/build.mjs && cd gas-bound && npx -y @google/clasp@3.4.1 push --force"
   },
   "dependencies": {
     "astro": "^6.4.2"

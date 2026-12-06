@@ -1,0 +1,1484 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<base target="_top">
+<script>
+  // 先套用上次選的深淺色，避免開頁時先閃一下另一種
+  try { var t0 = localStorage.getItem('theme'); if (t0 === 'light' || t0 === 'dark') document.documentElement.dataset.theme = t0; } catch (e) {}
+</script>
+<style>
+  /* 顏色與 AI Monday 網站（src/layouts/Base.astro）同一套。
+     深色：沒選過就跟系統（第一段），選過就看 html 的 data-theme（第二段） */
+  :root {
+    --bg: #f6f6f7; --surface: #ffffff; --text: #18181b; --muted: #5d5d68; --line: #e1e1e6;
+    --accent: #2f55d4; --accent-soft: #e7ecfc; --on-accent: #ffffff; --danger: #c0392b; --danger-soft: #fbeaea;
+    --skeleton: #ececf0; --mark: #fff1b8;
+    --r-md: 10px; --r-sm: 6px; --bar: 56px;
+    --font: system-ui, -apple-system, 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light']) {
+      --bg: #0e0e11; --surface: #16161a; --text: #ececf0; --muted: #a0a0ac; --line: #2a2a32;
+      --accent: #8ea6ff; --accent-soft: #1b2341; --on-accent: #0e0e11; --danger: #ff8a7a; --danger-soft: #3a1c1a;
+      --skeleton: #22222a; --mark: #4a3f12; color-scheme: dark;
+    }
+  }
+  :root[data-theme='dark'] {
+    --bg: #0e0e11; --surface: #16161a; --text: #ececf0; --muted: #a0a0ac; --line: #2a2a32;
+    --accent: #8ea6ff; --accent-soft: #1b2341; --on-accent: #0e0e11; --danger: #ff8a7a; --danger-soft: #3a1c1a;
+    --skeleton: #22222a; --mark: #4a3f12; color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 var(--font); overflow: hidden; -webkit-text-size-adjust: 100%; }
+  button, input, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  a { color: var(--accent); }
+  mark { background: var(--mark); color: inherit; border-radius: 2px; }
+
+  /* ---------- 版面：手機一次一欄，電腦左右兩欄 ---------- */
+  .shell { height: 100dvh; display: grid; grid-template-columns: 1fr; }
+  .pane { display: flex; flex-direction: column; min-width: 0; height: 100dvh; background: var(--bg); }
+  .pane-body { flex: 1; overflow-y: auto; overflow-x: clip; scrollbar-gutter: stable; overscroll-behavior: contain; }
+  .pane-inner { max-width: 720px; margin: 0 auto; padding: 12px 16px 24px; }
+  .shell[data-mode=""] .main-pane { display: none; }
+  /* 試算表裡（側邊欄、浮動視窗）跟登入版同一個介面：窄的時候一次一欄，浮動視窗開到「寬」就左右兩欄 */
+  .sizes { display: inline-flex; gap: 2px; background: var(--line); border-radius: 8px; padding: 2px; margin-right: 2px; flex: none; }
+  .sizes button { border: 0; background: none; border-radius: 6px; height: 30px; min-width: 32px; font-size: 13px; color: var(--muted); }
+  .sizes button[aria-pressed="true"] { background: var(--surface); color: var(--text); font-weight: 600; }
+  /* 側邊欄：點到的那一欄在編輯器裡的對應欄位，外框亮一下，之後保持強調色 */
+  /* 只亮輸入的地方；用 outline 畫，不佔空間，畫面不會動 */
+  .glow { outline: 2px solid var(--accent); outline-offset: 1px; }
+  input.glow, textarea.glow { border-color: transparent; }
+  .chips-wrap.glow { border-radius: 999px; outline-offset: 3px; }
+  .sprow.glow { outline-offset: 0; }
+  .glow.pulse { animation: glow 1.1s ease-out 1; }
+  @keyframes glow { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); } 60% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 0%, transparent); } 100% { box-shadow: none; } }
+  @media (prefers-reduced-motion: reduce) { .glow.pulse { animation: none; } }
+  .follow-note { font-size: 12.5px; color: var(--muted); text-align: center; padding: 6px 12px; background: var(--mark); }
+  .shell:not([data-mode=""]) .list-pane { display: none; }
+  @media (min-width: 960px) {
+    .shell { grid-template-columns: 400px 1fr; } /* 380 會把標題「AI Monday 編輯器」切掉 */
+    .shell .list-pane, .shell .main-pane { display: flex !important; }
+    .list-pane { border-right: 1px solid var(--line); }
+    .main-pane .back-list { display: none; }
+  }
+
+  .bar { height: var(--bar); flex: none; display: flex; align-items: center; gap: 4px; padding: 0 8px; background: var(--surface); border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 8px; letter-spacing: -.01em; }
+  .brand .logo { width: 28px; height: 28px; flex: none; }
+  /* 窄手機：按鈕縮一點讓標題放得下；再窄就只留 logo */
+  @media (max-width: 389px) { .bar { gap: 2px; } .bar .icon-btn { width: 40px; } .bar h1.brand { font-size: 16px; } }
+  @media (max-width: 339px) { .brand-t { display: none; } }
+  @media (max-width: 359px) { .bar h1 .t-series { display: none; } }
+  .bar h1 { flex: 1; margin: 0 4px; font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .icon-btn { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border: 0; background: none; border-radius: var(--r-sm); color: var(--muted); }
+  .icon-btn:hover { color: var(--text); }
+  .icon-btn:active { background: var(--accent-soft); }
+  .icon-btn svg, .chev svg, .tool svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+  .icon-btn.spin svg { animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .theme-btn .sun { display: none; }
+  :root[data-theme='dark'] .theme-btn .sun { display: block; }
+  :root[data-theme='dark'] .theme-btn .moon { display: none; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light']) .theme-btn .sun { display: block; }
+    :root:not([data-theme='light']) .theme-btn .moon { display: none; }
+  }
+
+  /* 底部固定一列：主要按鈕。離開保護時，同一個位置換成兩顆按鈕（高度一樣，畫面不跳） */
+  .foot { flex: none; background: var(--surface); border-top: 1px solid var(--line); padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); }
+  .foot .inner { max-width: 720px; margin: 0 auto; display: flex; gap: 8px; align-items: center; }
+  .foot .note { flex: 1; font-size: 14px; color: var(--muted); }
+  .primary { flex: 1; height: 48px; border: 0; border-radius: var(--r-md); background: var(--accent); color: var(--on-accent); font-weight: 600; font-size: 16px; padding: 0 16px; }
+  .primary:disabled { background: var(--line); color: var(--muted); cursor: default; }
+  .primary.busy, .primary.busy:disabled { background: var(--accent); color: var(--on-accent); opacity: .85; display: inline-flex; align-items: center; justify-content: center; gap: 10px; }
+  .spinner { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; }
+  .main-pane, .list-pane { position: relative; }
+  .progress { position: absolute; left: 0; right: 0; top: var(--bar); height: 3px; z-index: 6; overflow: hidden; background: var(--accent-soft); }
+  .progress::after { content: ''; position: absolute; top: 0; bottom: 0; width: 40%; background: var(--accent); animation: slide 1.1s ease-in-out infinite; }
+  @keyframes slide { from { left: -40%; } to { left: 100%; } }
+  .is-busy .pane-body { opacity: .55; pointer-events: none; transition: opacity .15s; }
+  @media (prefers-reduced-motion: reduce) {
+    .spinner { animation: none; border-right-color: currentColor; opacity: .6; }
+    .progress::after { animation: none; left: 0; width: 100%; opacity: .6; }
+    .is-busy .pane-body { transition: none; }
+  }
+  .secondary { height: 48px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); padding: 0 16px; font-weight: 600; }
+  .secondary.danger { color: var(--danger); border-color: var(--danger); }
+  .guard .primary { flex: none; }
+  .primary.danger-fill { background: var(--danger); color: #fff; }
+  .foot .note small { font-size: 12px; }
+  .debug { font-size: 12px; color: var(--muted); text-align: center; max-width: 720px; margin: 4px auto 0; font-variant-numeric: tabular-nums; }
+
+  /* ---------- 列表 ---------- */
+  .who { color: var(--muted); font-size: 13px; margin: 0 0 10px; overflow-wrap: anywhere; }
+  .search { position: relative; margin-bottom: 10px; }
+  .search input { width: 100%; height: 44px; padding: 0 40px 0 38px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+  .search input:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
+  .search .glass { position: absolute; left: 11px; top: 12px; width: 20px; height: 20px; color: var(--muted); fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; pointer-events: none; }
+  .search .clear { position: absolute; right: 2px; top: 0; width: 44px; height: 44px; border: 0; background: none; color: var(--muted); font-size: 18px; }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--line); border-radius: var(--r-md); padding: 3px; gap: 3px; margin-bottom: 4px; }
+  .seg button { border: 0; background: none; border-radius: 8px; height: 36px; font-size: 15px; color: var(--muted); }
+  .seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); font-weight: 600; }
+  .found { font-size: 13px; color: var(--muted); margin: 4px 4px 0; height: 36px; display: flex; align-items: center; }
+  .year { position: sticky; top: 0; z-index: 1; margin: 0 -16px; padding: 14px 20px 6px; background: var(--bg); font-size: 13px; font-weight: 700; color: var(--muted); letter-spacing: .04em; }
+  /* minmax(0, 1fr)：grid 的欄寬預設會被內容撐開，一列不換行的選項會把整頁撐出水平捲動 */
+  .list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px 14px; }
+  button.card { display: block; width: 100%; text-align: left; }
+  button.card:hover { border-color: var(--muted); }
+  button.card[aria-current="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .row1 { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .date { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .series { color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chip { margin-left: auto; font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; flex: none; }
+  .chip.done { background: var(--line); color: var(--muted); }
+  .chip.off { background: var(--danger-soft); color: var(--danger); }
+  .theme { margin-top: 2px; overflow-wrap: anywhere; }
+  .meta { color: var(--muted); font-size: 14px; margin-top: 2px; overflow-wrap: anywhere; }
+  .hit { font-size: 13px; color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }
+  .empty { color: var(--muted); text-align: center; padding: 32px 0; }
+  .placeholder-main { height: 100%; display: grid; place-items: center; color: var(--muted); }
+
+  /* skeleton：只在真的要等的時候出現（開頁讀不到預先帶好的資料） */
+  .sk { background: var(--skeleton); border-radius: var(--r-sm); height: 14px; }
+  .sk.w1 { width: 40%; } .sk.w2 { width: 75%; margin-top: 10px; }
+  @media (prefers-reduced-motion: no-preference) { .sk { animation: pulse 1.2s ease-in-out infinite alternate; } }
+  @keyframes pulse { from { opacity: 1; } to { opacity: .45; } }
+
+  /* ---------- 一場一頁：場次卡＋講題卡，展開就地編輯 ---------- */
+  .section-title { font-size: 14px; color: var(--muted); margin: 20px 4px 8px; }
+  .block { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); }
+  .block.bad { border-color: var(--danger); }
+  .block.deleted { background: none; border-style: dashed; }
+  .block-head { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 4px; padding: 6px 6px 6px 4px; min-height: 64px; }
+  .block-head.no-handle { grid-template-columns: 1fr auto; padding-left: 14px; }
+  .block-head.compact { min-height: 52px; }
+  .head-tools { display: flex; align-items: center; gap: 4px; }
+  /* 左滑刪除：標題列蓋在紅色按鈕上，往左滑就露出來 */
+  .swipe-wrap { position: relative; overflow: hidden; border-radius: var(--r-md); }
+  .sticky-head .swipe-wrap { border-radius: var(--r-md) var(--r-md) 0 0; }
+  .swipe-wrap > .block-head { position: relative; z-index: 1; background: var(--surface); transition: transform .2s ease; touch-action: pan-y; }
+  /* 沒滑開時藏起來：不然紅色會從標題列圓角的反鋸齒邊緣透出一圈 */
+  .swipe-del { position: absolute; top: 0; right: 0; bottom: 0; width: 88px; border: 0; background: var(--danger); color: #fff; font-weight: 600; font-size: 15px; visibility: hidden; }
+  .swipe-wrap.revealing .swipe-del { visibility: visible; }
+  @media (prefers-reduced-motion: reduce) { .swipe-wrap > .block-head { transition: none; } }
+  :root.touch .head-tools .remove { display: none; }
+  :root:not(.touch) .swipe-del { display: none; }
+  .head-tools .remove { padding: 8px 6px; }
+  .summary { border: 0; background: none; text-align: left; padding: 6px 4px; min-width: 0; }
+  .summary .t { font-weight: 600; overflow-wrap: anywhere; }
+  .deleted .summary .t { text-decoration: line-through; color: var(--muted); }
+  .chev { width: 44px; height: 44px; border: 0; background: none; color: var(--muted); display: grid; place-items: center; border-radius: var(--r-sm); }
+  .chev svg { transition: transform .15s; }
+  [aria-expanded="true"] .chev svg, .chev[aria-expanded="true"] svg { transform: rotate(180deg); }
+  @media (prefers-reduced-motion: reduce) { .chev svg { transition: none; } }
+  .block-body { padding: 4px 14px 14px; border-top: 1px solid var(--line); }
+  .block-body > .field:first-child { margin-top: 12px; }
+  .block-foot { display: flex; justify-content: flex-end; margin-top: 4px; }
+  .badge { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--mark); white-space: nowrap; margin-left: 6px; font-weight: 400; vertical-align: 1px; }
+  .handle { width: 36px; height: 44px; border: 0; background: none; color: var(--muted); display: grid; place-items: center; cursor: grab; touch-action: none; border-radius: var(--r-sm); }
+  .handle:active { cursor: grabbing; }
+  .handle svg { width: 18px; height: 18px; fill: currentColor; }
+  .updown { display: grid; gap: 2px; }
+  .tool { width: 36px; height: 30px; border: 1px solid var(--line); background: var(--surface); border-radius: var(--r-sm); display: grid; place-items: center; color: var(--muted); }
+  .tool svg { width: 16px; height: 16px; }
+  .tool:disabled { opacity: .35; cursor: default; }
+  .sortable-ghost { opacity: .35; }
+  .sortable-chosen { box-shadow: 0 8px 24px -8px rgb(0 0 0 / .25); }
+  .site-link { display: inline-block; margin-top: 6px; font-size: 14px; }
+  .site-link.missing { color: var(--muted); text-decoration: none; }
+
+  /* ---------- 欄位 ---------- */
+  .field { margin-bottom: 14px; }
+  .field > label, .field > .label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 4px; }
+  .hint { font-size: 13px; color: var(--muted); margin-top: 4px; }
+  input[type=text], input[type=url], input[type=date], input[type=time], input[type=number], textarea {
+    width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); }
+  input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
+  textarea { resize: none; min-height: 88px; overflow: hidden; }
+  .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+  /* 選項排成一列往右，左右滑動；右邊還有選項時邊緣淡出提示（JS 依捲動位置加上 .more-right） */
+  .chips { display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; margin: 0 -2px; padding: 0 2px; }
+  .chips::-webkit-scrollbar { display: none; }
+  /* 淡出疊在上面一層，不要改到捲動的那一列本身：
+     改捲動元素的 mask，iPhone Safari 會打斷正在進行的慣性滑動，滑回左邊時就像卡住 */
+  .chips-wrap { position: relative; }
+  .chips-wrap::before, .chips-wrap::after { content: ''; position: absolute; top: 0; bottom: 0; width: 32px; pointer-events: none; opacity: 0; transition: opacity .15s; z-index: 1; }
+  .chips-wrap::before { left: -2px; background: linear-gradient(to left, transparent, var(--surface)); }
+  .chips-wrap::after { right: -2px; background: linear-gradient(to right, transparent, var(--surface)); }
+  .chips-wrap.fade-l::before, .chips-wrap.fade-r::after { opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { .chips-wrap::before, .chips-wrap::after { transition: none; } }
+  .chips button { flex: none; white-space: nowrap; min-height: 40px; padding: 0 14px; border: 1px solid var(--line); background: var(--surface); border-radius: 999px; font-size: 15px; }
+  .chips button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  textarea.short { min-height: 44px; }
+  .field.inline { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .field.inline label { margin: 0; font-size: 14px; font-weight: 600; }
+  .field.inline label small { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 2px; }
+  .field.inline input { width: 96px; flex: none; text-align: right; }
+
+  .prow { display: flex; align-items: flex-start; gap: 4px; margin-bottom: 8px; }
+  .prow textarea, .prow input { flex: 1; min-width: 0; }
+  .prow .handle { height: 44px; flex: none; }
+  .x { width: 44px; height: 44px; flex: none; border: 0; background: none; color: var(--muted); display: grid; place-items: center; border-radius: var(--r-sm); }
+  .x:hover { color: var(--danger); }
+  .x svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; }
+  .add-link { border: 0; background: none; color: var(--accent); padding: 4px 0; font-size: 14px; min-height: 36px; }
+  .sticky-head { position: sticky; top: 0; z-index: 2; background: var(--surface); border-radius: var(--r-md) var(--r-md) 0 0; border-bottom: 1px solid var(--line); }
+  .sticky-head + .block-body { border-top: 0; }
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; margin: 0 12px 10px; background: var(--line); border-radius: 8px; }
+  .tabs button { position: relative; border: 0; background: none; border-radius: 6px; height: 34px; font-size: 14px; color: var(--muted); display: flex; align-items: center; justify-content: center; gap: 6px; }
+  .tabs button[aria-selected="true"] { background: var(--surface); color: var(--text); font-weight: 600; }
+  .tab-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); }
+  .one-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chip.chip-left { margin-left: 0; }
+  .site-btn.missing { opacity: .4; }
+  /* iPhone Safari 的日期、時間框有自己的最小寬度，兩欄並排時會撐破：拿掉原生外觀、允許縮 */
+  input[type=date], input[type=time] { -webkit-appearance: none; appearance: none; min-width: 0; display: block; }
+  input::-webkit-date-and-time-value { text-align: left; min-height: 1.5em; }
+  .two > .field { min-width: 0; }
+  .review { background: var(--mark); border-radius: var(--r-md); padding: 10px 12px; margin: 12px 0 16px; display: grid; gap: 10px; }
+  .rv-head { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 14px; }
+  .rv-time { font-weight: 400; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .rv-item { background: var(--surface); border-radius: var(--r-sm); padding: 8px 10px; display: grid; gap: 4px; }
+  .rv-item.done { opacity: .75; }
+  .rv-label { font-size: 13px; font-weight: 600; }
+  .rv-was { font-size: 13px; color: var(--muted); text-decoration: line-through; overflow-wrap: anywhere; }
+  .rv-now { font-size: 13px; background: var(--mark); border-radius: 4px; padding: 2px 6px; overflow-wrap: anywhere; white-space: pre-line; }
+  .rv-warn { font-size: 12px; color: var(--danger); }
+  .rv-acts { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .rv-btn { min-height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); font-size: 13px; }
+  .rv-btn.yes { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .rv-btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+  .rv-state { font-size: 12.5px; color: var(--muted); }
+  .sp-badge { background: var(--mark); }
+  .link-url { font-size: 12.5px; margin-bottom: 8px; }
+  .seg3 { grid-template-columns: 1fr 1fr 1fr; }
+  .seg button { white-space: nowrap; display: flex; align-items: center; justify-content: center; padding: 0 4px; min-width: 0; }
+  .seg-n { margin-left: 4px; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--mark); color: var(--text); font-size: 12px; font-weight: 600; display: inline-grid; place-items: center; }
+  .rv-chip { background: var(--mark); color: var(--text); }
+  .review-link { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--mark); border-radius: var(--r-md); padding: 8px 8px 8px 12px; margin: 12px 0 4px; font-size: 14px; }
+  .rv-edit { display: grid; gap: 6px; }
+  .rv-edit .chips-wrap::before, .rv-edit .chips-wrap::after { display: none; }
+  .sp-mini { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: var(--r-sm); }
+  .card.ed.off { opacity: .7; }
+  .card.ed .link-url { margin: 8px 0; }
+  .sp-list { display: grid; gap: 8px; }
+  .sprow { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+  .sprow-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 2px; padding: 2px 4px; min-height: 56px; }
+  .sprow-head > .summary:first-child { grid-column: 1 / 3; padding-left: 10px; }
+  .sprow-head .summary .t { font-weight: 600; font-size: 15px; }
+  .sprow-head .summary .meta { font-size: 13px; }
+  .sprow-body { display: grid; gap: 8px; padding: 0 12px 12px; }
+  .group { border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px; margin-bottom: 8px; display: grid; gap: 8px; }
+  .group-head { display: flex; justify-content: space-between; align-items: center; font-size: 14px; color: var(--muted); }
+  .remove { border: 0; background: none; color: var(--danger); font-size: 14px; padding: 8px 0; }
+  .restore { border: 1px solid var(--line); background: var(--surface); border-radius: var(--r-sm); padding: 0 12px; height: 36px; font-size: 14px; }
+  .add { width: 100%; min-height: 44px; border: 1px dashed var(--line); border-radius: var(--r-md); background: none; color: var(--accent); }
+  .errors { background: var(--danger-soft); color: var(--danger); border-radius: var(--r-md); padding: 10px 14px; margin-bottom: 12px; white-space: pre-line; font-size: 15px; }
+  .errors button { margin-top: 8px; border: 1px solid currentColor; background: none; color: inherit; border-radius: var(--r-sm); min-height: 36px; padding: 0 12px; }
+  .block .errors { margin: 12px 0 0; }
+
+  .toast { position: fixed; left: 50%; bottom: calc(80px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 10;
+    background: var(--text); color: var(--bg); padding: 8px 14px; border-radius: 999px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; white-space: nowrap; }
+  .toast.show { opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<?!= include_('LibClient') ?>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.2/Sortable.min.js"></script>
+<script>
+  window.__BOOT = <?!= boot ?>;
+  window.__DEBUG = <?!= debug ?>;
+  window.__SIDEBAR = <?!= sidebar ?>;
+  window.__KEY = <?!= key ?>; // 連結版的編輯者連結碼；登入版是空字串
+</script>
+<script>
+(function () {
+  'use strict';
+  var SITE = 'https://g0v.github.io/AI-Monday';
+  var I = {
+    back: '<svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>',
+    reload: '<svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 11-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>',
+    chev: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
+    x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    // AI Monday 標誌：月曆頁（每月一次的週一），AI 在頁頂下方空白區塊的正中心（量過墨跡範圍調的位置）
+    logo: '<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect x="1.5" y="3.5" width="29" height="27" rx="6" fill="var(--surface)" stroke="var(--accent)" stroke-width="3"/><path d="M1.5 9.5a6 6 0 0 1 6-6h17a6 6 0 0 1 6 6v2h-29z" fill="var(--accent)"/><rect x="9" y="1" width="3" height="6" rx="1.5" fill="var(--accent)"/><rect x="20" y="1" width="3" height="6" rx="1.5" fill="var(--accent)"/><text x="16.4" y="24.05" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="700" fill="var(--accent)" text-anchor="middle">AI</text></svg>',
+    people: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 010 6.8M18 14.8c1.9.7 3.1 2.4 3.5 5.2"/></svg>',
+    trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3"/></svg>',
+    ext: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/></svg>',
+    sheet: '<svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 3v18"/></svg>',
+    up: '<svg viewBox="0 0 24 24"><path d="M18 15l-6-6-6 6"/></svg>',
+    down: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
+    glass: '<svg class="glass" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
+    grip: '<svg viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>',
+    theme: '<svg class="moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/></svg><svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+  };
+  var app = document.getElementById('app');
+  var wide = window.matchMedia('(min-width: 960px)');
+  // 拖拉用 SortableJS（cdnjs）。載不到就退回上下箭頭，功能不會消失
+  var canDrag = typeof Sortable !== 'undefined';
+  // 嵌在試算表裡：'sidebar'（側邊欄，固定 300px）或 'dialog'（浮動視窗，可以換大小）
+  var EMBED = window.__SIDEBAR || '', SIDEBAR = !!EMBED;
+  if (SIDEBAR) document.documentElement.classList.add('sidebar');
+  var SIZES = { s: [420, 680], m: [600, 780], l: [980, 820] }; // 「寬」超過 960px，會變成左右兩欄
+  function setSize(k) {
+    try { google.script.host.setWidth(SIZES[k][0]); google.script.host.setHeight(SIZES[k][1]); } catch (e) {}
+    try { localStorage.setItem('dialogSize', k); } catch (e) {}
+    state.size = k;
+  }
+  var state = {
+    boot: null, data: null, sel: null, mode: '', list: 'next', q: '', // list：next 接下來／past 過去／review 待確認
+    review: null,     // 審核頁：{ row: 講題在試算表的列號, decisions: { 待確認表列號: { taken, value, edited, editing, draft } } }
+    model: null,      // 正在編輯的這一場（見 buildModel）
+    guard: null,      // 有沒存的修改又要離開時：{ run: 確定離開要做的事 }
+    busy: false, refreshing: false, errors: null, stale: false, timing: null,
+    swiped: null,     // 左滑露出刪除鈕的那個講題 uid
+    site: {},         // 網站上有沒有這一場：{ 場次 id: true | false }
+    size: 'm',        // 浮動視窗的大小
+    following: false, // 側邊欄偵測到選了別格，正在切換
+  };
+  var uidSeq = 0;
+  var SWIPE_W = 88;
+  // 觸控螢幕（手機、平板）：刪除用左滑；有滑鼠的電腦：標題列上的刪除鈕
+  var touchMQ = window.matchMedia('(hover: none) and (pointer: coarse)');
+  function syncTouch() { document.documentElement.classList.toggle('touch', touchMQ.matches); }
+  syncTouch(); try { touchMQ.addEventListener('change', syncTouch); } catch (e) {}
+
+  // ---------- 伺服器 ----------
+  // 連結版：每一次都經過 api_call，帶著編輯者連結碼讓伺服器驗身分；登入版直接呼叫
+  function run(ok, bad) {
+    var r = google.script.run.withSuccessHandler(ok).withFailureHandler(bad);
+    return function (fn, args) { return window.__KEY ? r.api_call(window.__KEY, fn, args) : r[fn].apply(null, args); };
+  }
+  function call(fn) {
+    var args = Array.prototype.slice.call(arguments, 1), t0 = Date.now();
+    return new Promise(function (resolve, reject) {
+      run(function (r) { if (r && r.ms != null) state.timing = { fn: fn, server: r.ms, total: Date.now() - t0 }; resolve(r); }, reject)(fn, args);
+    });
+  }
+  function errMsg(e) { return String((e && e.message) || e).replace(/^(Error|Exception):\s*/, '').replace(/^AUTH:/, ''); }
+  // 存檔成功後在背景重建 rundown，不等它
+  function rebuildLater() { try { run(function () {}, function () {})('api_rebuildRundown', []); } catch (e) {} }
+
+  // ---------- 小工具 ----------
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  var WD = '日一二三四五六';
+  function md(iso) { var p = iso.split('-').map(Number); return p[1] + '/' + p[2] + '（' + WD[new Date(Date.UTC(p[0], p[1] - 1, p[2])).getUTCDay()] + '）'; }
+  function mdShort(iso) { var p = iso.split('-').map(Number); return p[1] + '/' + p[2]; }
+  function today() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function chipClass(s) { return s === '已完成' ? 'chip done' : s === '停辦' ? 'chip off' : 'chip'; }
+  var toastTimer;
+  function toast(msg) {
+    var el = document.getElementById('toast'); el.textContent = msg; el.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2000);
+  }
+  function eventByKey(k) { return state.data && state.data.events.filter(function (e) { return e.key === k; })[0]; }
+  function talksOf(k) { return ((state.data && state.data.talks[k]) || []).filter(function (t) { return !t.placeholder; }); }
+  function speakerText(sp) { return sp.filter(function (s) { return s.name; }).map(function (s) { return s.name + (s.affiliation ? '（' + s.affiliation + '）' : ''); }).join('、'); }
+
+  // ---------- 深淺色 ----------
+  function toggleTheme() {
+    var root = document.documentElement;
+    var cur = root.dataset.theme || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    var next = cur === 'dark' ? 'light' : 'dark';
+    root.dataset.theme = next;
+    try { localStorage.setItem('theme', next); } catch (e) {}
+  }
+
+  // ---------- 編輯中的這一場 ----------
+  function eventFields(e) {
+    return { date: e.date, series: e.series, theme: e.theme, status: e.status, start_time: e.start_time, end_time: e.end_time, format: e.format, venue: e.venue, meeting_url: e.meeting_url, notes_url: e.notes_url, promotions: (e.promotions || []).slice(), sponsor: e.sponsor, memo: e.memo };
+  }
+  function talkFields(t) {
+    return { title: t.title, speakers: t.speakers.length ? t.speakers.map(function (s) { return { name: s.name, affiliation: s.affiliation || '', url: s.url || '' }; }) : [{ name: '', affiliation: '', url: '' }],
+      description: t.description, duration_min: t.duration_min, slides_url: t.slides_url, video: t.video, keywords: t.keywords.join('、'), license: t.license,
+      // 一定要帶著：存檔時整列寫回去，少了它就會把講者連結碼清掉、連結全部失效
+      link_code: t.link_code || '' };
+  }
+  function blankEvent() {
+    // 新場次預設沿用最近一場 AI Monday 的時間與形式：每個月的設定幾乎都一樣
+    var last = state.data.events.filter(function (e) { return e.series === 'AI Monday' && e.start_time; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; })[0] || {};
+    return { date: '', series: 'AI Monday', theme: '', status: '邀約中', start_time: last.start_time || '20:00', end_time: last.end_time || '21:30', format: last.format || '線上', venue: '', meeting_url: '', notes_url: '', promotions: [], sponsor: '', memo: '' };
+  }
+  function blankTalk() { return { title: '', speakers: [{ name: '', affiliation: '', url: '' }], description: '', duration_min: '', slides_url: '', video: '', keywords: '', license: '', link_code: '' }; }
+  // 比較講題有沒有改：不看講者連結碼（產生、停用連結不算修改，也不用存檔）
+  function cmpTalk(d) { var p = talkPayload(d); delete p.link_code; return JSON.stringify(p); }
+  // 送給伺服器的講題（關鍵字拆成陣列、空的講者拿掉）
+  function talkPayload(d) {
+    return Object.assign({}, d, {
+      speakers: d.speakers.filter(function (s) { return s.name || s.affiliation || s.url; }),
+      keywords: String(d.keywords || '').split(/[、,，]/).map(function (s) { return s.trim(); }).filter(Boolean),
+    });
+  }
+  function buildModel(key) {
+    var e = key ? eventByKey(key) : null;
+    var all = key ? (state.data.talks[key] || []) : [];
+    var m = {
+      isNew: !e, eventRef: e ? e.ref : null, event: e ? eventFields(e) : blankEvent(), eventOpen: !e,
+      talks: all.map(function (t) { return { uid: ++uidSeq, ref: t.ref, data: talkFields(t), open: false, deleted: false, pending: t.pending || [] }; }),
+      knownRefs: all.map(function (t) { return t.ref; }),
+      errs: null,
+    };
+    m.orig = snapshot(m);
+    return m;
+  }
+  function snapshot(m) {
+    var talks = {};
+    m.talks.forEach(function (t) { talks[t.uid] = cmpTalk(t.data); });
+    return { event: JSON.stringify(m.event), talks: talks, order: m.talks.map(function (t) { return t.uid; }).join(',') };
+  }
+  // 有幾處修改：場次資訊算一處，每個新增／修改／刪除的講題各算一處，順序變了算一處
+  function changes(m) {
+    if (!m) return { n: 0, del: 0 };
+    var n = 0, del = 0;
+    if (JSON.stringify(m.event) !== m.orig.event) n++;
+    m.talks.forEach(function (t) {
+      if (!t.ref) { if (!t.deleted && !talkIsEmpty(talkPayload(t.data))) n++; return; }
+      if (t.deleted) { n++; del++; return; }
+      // 對講者修改做了決定（就算是「不採用」）也算一處：要按儲存才會記下來
+      if (cmpTalk(t.data) !== m.orig.talks[t.uid]) n++;
+    });
+    var order = m.talks.filter(function (t) { return t.ref && !t.deleted; }).map(function (t) { return t.uid; }).join(',');
+    var origOrder = m.orig.order.split(',').filter(function (u) { return m.talks.some(function (t) { return String(t.uid) === u && !t.deleted; }); }).join(',');
+    if (order !== origOrder) n++;
+    return { n: n, del: del };
+  }
+  function dirty() { var m = state.model; return !!m && (m.isNew ? true : changes(m).n > 0); }
+
+  // ---------- 導覽 ----------
+  // 要離開這一場（返回、開別場、重新整理）時，有沒存的修改就先擋下來問
+  function needsGuard() {
+    if (state.busy) return false;
+    if (state.mode === 'review') return !!state.review && Object.keys(state.review.decisions).length > 0;
+    return !!state.model && (state.model.isNew ? hasNewInput() : dirty());
+  }
+  function leave(run) {
+    if (needsGuard()) { state.guard = { run: run }; render(); return; }
+    run();
+  }
+  function hasNewInput() { var m = state.model; return JSON.stringify(m.event) !== m.orig.event || m.talks.some(function (t) { return !talkIsEmpty(talkPayload(t.data)); }); }
+  function openEvent(key, push) {
+    state.sel = key; state.mode = 'event'; state.model = buildModel(key); state.guard = null; state.swiped = null; state.confirmDelete = false; state.glow = null; state.errors = null; state.stale = false;
+    if (push !== false) { try { google.script.history.push({ mode: 'event', sel: key }); } catch (e) {} }
+    render({ resetMain: true }); checkSite();
+  }
+  function newEvent() {
+    state.sel = null; state.mode = 'event'; state.model = buildModel(null); state.guard = null; state.errors = null;
+    try { google.script.history.push({ mode: 'new' }); } catch (e) {}
+    render({ resetMain: true });
+  }
+  function toList() { state.mode = ''; state.model = null; state.review = null; state.guard = null; state.errors = null; render(); }
+  function openReview(row, push) {
+    state.mode = 'review'; state.model = null; state.review = { row: row, decisions: {} }; state.guard = null; state.errors = null; state.stale = false;
+    if (push !== false) { try { google.script.history.push({ mode: 'review', row: row }); } catch (e) {} }
+    render({ resetMain: true });
+  }
+  try {
+    // 手機的返回鍵：有沒存的修改就把頁面推回來，改成問一次
+    google.script.history.setChangeHandler(function (e) {
+      var s = e.state || {};
+      var target = function () {
+        if (s.mode === 'event' && s.sel && eventByKey(s.sel)) openEvent(s.sel, false);
+        else if (s.mode === 'review' && findReview(s.row)) openReview(s.row, false);
+        else toList();
+      };
+      if (needsGuard()) { try { google.script.history.push(state.mode === 'review' ? { mode: 'review', row: state.review.row } : { mode: 'event', sel: state.sel }); } catch (x) {} leave(target); }
+      else target();
+    });
+  } catch (e) {}
+  window.addEventListener('beforeunload', function (ev) { if (needsGuard()) { ev.preventDefault(); ev.returnValue = ''; } });
+
+  // 電腦版右邊不要空著：沒選場次時，打開接下來最近的一場
+  function ensureSelection() {
+    if (!wide.matches || state.mode || !state.data) return;
+    if (state.list === 'review') { var first = reviewItems()[0]; if (first) { state.mode = 'review'; state.review = { row: first.t.ref.row, decisions: {} }; } return; }
+    var t = today(), next = state.data.events.filter(function (e) { return e.date >= t; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; })[0];
+    var pick = (state.sel && eventByKey(state.sel)) ? state.sel : next ? next.key : null;
+    if (pick) { state.sel = pick; state.mode = 'event'; state.model = buildModel(pick); setTimeout(checkSite); }
+  }
+
+  // 網站上有沒有這一場：網站每天早上才更新，今天新增的明天才會有頁面
+  function siteUrl(e) { return SITE + '/events/' + eventId(e.date, e.series) + '/'; }
+  function checkSite() {
+    var e = state.sel && eventByKey(state.sel);
+    if (!e || !window.fetch) return;
+    var id = eventId(e.date, e.series);
+    if (id in state.site) return;
+    state.site[id] = null;
+    // 查完只換掉連結那一小塊，不整頁重畫
+    fetch(siteUrl(e), { method: 'HEAD' }).then(function (r) { state.site[id] = r.ok; refreshSite(); }).catch(function () { delete state.site[id]; });
+  }
+
+  // ---------- 搜尋 ----------
+  function norm(s) { return String(s || '').toLowerCase(); }
+  function eventHay(e) { return norm([e.date, md(e.date), e.series, e.theme, e.venue, e.sponsor].join(' ')); }
+  function talkHay(t) { return norm([t.title, t.speakers.map(function (s) { return s.name + ' ' + (s.affiliation || ''); }).join(' '), t.keywords.join(' ')].join(' ')); }
+  function search(q) {
+    var terms = norm(q).split(/\s+/).filter(Boolean);
+    var has = function (hay) { return terms.every(function (w) { return hay.indexOf(w) >= 0; }); };
+    var out = [];
+    state.data.events.forEach(function (e) {
+      var talks = talksOf(e.key), eh = eventHay(e);
+      var hits = talks.filter(function (t) { return has(talkHay(t) + ' ' + eh); });
+      var all = has(eh + ' ' + talks.map(talkHay).join(' '));
+      if (all) out.push({ e: e, hits: hits.filter(function (t) { return terms.some(function (w) { return talkHay(t).indexOf(w) >= 0; }); }) });
+    });
+    return out.sort(function (a, b) { return a.e.date < b.e.date ? 1 : -1; });
+  }
+  function hl(s, q) {
+    var h = esc(s), terms = norm(q).split(/\s+/).filter(Boolean);
+    terms.forEach(function (w) { h = h.replace(new RegExp('(' + esc(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig'), '<mark>$1</mark>'); });
+    return h;
+  }
+
+  // ---------- 列表 ----------
+  function eventCard(e, hits) {
+    var n = talksOf(e.key).length;
+    var waiting = talksOf(e.key).reduce(function (a, t) { return a + (t.pending || []).length; }, 0);
+    var hitLines = (hits || []).slice(0, 3).map(function (t) { return '<div class="hit">・' + hl(t.title || '（還沒有講題）', state.q) + (t.speakers.length ? '（' + hl(speakerText(t.speakers), state.q) + '）' : '') + '</div>'; }).join('');
+    return '<button class="card" data-act="open" data-key="' + esc(e.key) + '" aria-current="' + (wide.matches && state.sel === e.key && !!state.mode) + '">' +
+      '<div class="row1"><span class="date">' + md(e.date) + '</span><span class="series">' + esc(e.series) + '</span><span class="' + chipClass(e.status) + '">' + esc(e.status || '未填狀態') + '</span></div>' +
+      (e.theme ? '<div class="theme">' + (state.q ? hl(e.theme, state.q) : esc(e.theme)) + '</div>' : '') +
+      '<div class="meta">' + (e.start_time ? esc(e.start_time) + '・' : '') + (n ? n + ' 個講題' : '還沒有講題') + '</div>' +
+      (waiting ? '<div style="margin-top:4px"><span class="badge sp-badge" style="margin-left:0">講者修改 ' + waiting + '</span></div>' : '') + hitLines + '</button>';
+  }
+  function byYear(items) {
+    var html = '', year = null;
+    items.forEach(function (it) {
+      var y = it.e.date.slice(0, 4);
+      if (y !== year) { html += (year ? '</div>' : '') + '<div class="year">' + y + ' 年</div><div class="list">'; year = y; }
+      html += eventCard(it.e, it.hits);
+    });
+    return html + (year ? '</div>' : '');
+  }
+  function listPane() {
+    var sheet = !SIDEBAR && state.boot && state.boot.sheetUrl ? '<a class="icon-btn" href="' + esc(state.boot.sheetUrl) + '" target="_blank" rel="noopener" aria-label="開啟試算表" title="開啟試算表">' + I.sheet + '</a>' : '';
+    var people = state.boot && state.boot.admin && state.boot.data ? '<button class="icon-btn" data-act="open-editors" aria-label="管理編輯者" title="管理編輯者">' + I.people + '</button>' : '';
+    // 試算表裡（側邊欄、浮動視窗）Google 自己的標題列已經寫著「AI Monday 編輯器」，這裡不再重複，只留按鈕
+    // 跟網站同一個 logo：藍底「AI」方塊＋Monday。試算表裡 Google 的標題列已經寫了「編輯器」，這裡不重複
+    // 試算表裡只留 logo：Google 的標題列已經寫著「AI Monday 編輯器」
+    var head = '<header class="bar"><h1 class="brand"' + (SIDEBAR ? ' aria-label="AI Monday 編輯器"' : '') + '>' + I.logo + (SIDEBAR ? '' : '<span class="brand-t">AI Monday 編輯器</span>') + '</h1>' + sizeTools() + people + sheet +
+      '<button class="icon-btn theme-btn" data-act="theme" aria-label="切換深色／淺色">' + I.theme + '</button>' +
+      '<button class="icon-btn' + (state.refreshing ? ' spin' : '') + '" data-act="refresh" aria-label="從試算表重新讀取">' + I.reload + '</button></header>';
+    var body;
+    if (!state.data) {
+      var sk = ''; for (var n = 0; n < 6; n++) sk += '<div class="card"><div class="sk w1"></div><div class="sk w2"></div></div>';
+      body = state.errors ? '<div class="errors" role="alert">' + esc(state.errors) + '</div>' : '<div class="list">' + sk + '</div>';
+    } else {
+      var searchBox = '<div class="search">' + I.glass + '<input type="search" data-q="1" value="' + esc(state.q) + '" placeholder="搜尋講題、講者、單位、關鍵字" aria-label="搜尋" autocomplete="off" enterkeyhint="search">' +
+        (state.q ? '<button class="clear" data-act="clear-q" aria-label="清除搜尋">×</button>' : '') + '</div>';
+      var content;
+      if (state.q.trim()) {
+        var found = search(state.q);
+        // 搜尋時不分「接下來／過去」，結果的位置放在分頁鈕原本的地方，同樣高度，畫面不跳
+        content = '<div class="found">' + (found.length ? '找到 ' + found.length + ' 場' : '') + '</div>' + (found.length ? byYear(found) : '<div class="empty">找不到「' + esc(state.q) + '」</div>');
+      } else {
+        var t = today();
+        var past = state.list === 'past', nRev = reviewItems().length;
+        var seg = '<div class="seg seg3" role="group">' +
+          '<button data-act="tab" data-v="next" aria-pressed="' + (state.list === 'next') + '">接下來</button>' +
+          '<button data-act="tab" data-v="past" aria-pressed="' + past + '">過去</button>' +
+          '<button data-act="tab" data-v="review" aria-pressed="' + (state.list === 'review') + '">待確認' + (nRev ? '<span class="seg-n">' + nRev + '</span>' : '') + '</button></div>';
+        if (state.list === 'review') content = seg + reviewList();
+        else {
+          var evs = state.data.events.filter(function (e) { return past ? e.date < t : e.date >= t; })
+            .sort(function (a, b) { return past ? (a.date < b.date ? 1 : -1) : (a.date < b.date ? -1 : 1); })
+            .map(function (e) { return { e: e }; });
+          content = seg + (evs.length ? byYear(evs) : '<div class="empty">' + (past ? '沒有過去的場次' : '接下來還沒有場次') + '</div>');
+        }
+      }
+      var br = state.data.brokenRows || [];
+      var warn = br.length ? '<div class="errors" role="alert">「場次」表有 ' + br.length + ' 列的代號是空的或錯誤值（第 ' + br.slice(0, 5).join('、') + (br.length > 5 ? '…' : '') + ' 列），這些場次暫時看不到，也暫時不能存檔。請先修好試算表的代號欄。</div>' : '';
+      body = warn + searchBox + content;
+    }
+    // 側邊欄跟著試算表切換時，看著列表的人也要看得到「正在切換」（窄的時候右邊那欄是藏起來的）
+    return '<section class="pane list-pane' + (state.following ? ' is-busy' : '') + '">' + head + (state.following ? '<div class="progress" role="progressbar" aria-label="切換中"></div>' : '') + '<div class="pane-body" data-scroll="list"><div class="pane-inner">' + body + '</div></div>' +
+      '<div class="foot"><div class="inner"><button class="primary" data-act="new-event"' + (state.data && !state.busy ? '' : ' disabled') + '>＋ 新增場次</button></div></div></section>';
+  }
+
+  // ---------- 一場一頁 ----------
+  function mainPane() {
+    if (state.mode === 'review') return reviewPane();
+    if (state.mode === 'editors') return editorsPane();
+    if (!state.mode || !state.model) {
+      var empty = state.list === 'review' ? '沒有等待確認的修改' : SIDEBAR ? '從左邊選一場，<br>或在試算表點一格' : '從左邊選一場';
+      return '<section class="pane main-pane' + (state.following ? ' is-busy' : '') + '"><header class="bar"><h1></h1></header>' +
+        (state.following ? '<div class="progress" role="progressbar" aria-label="切換中"></div>' : '') + '<div class="pane-body"><div class="placeholder-main" style="text-align:center;padding:16px">' + (state.data ? empty : '') + '</div></div></section>';
+    }
+    var m = state.model, ev = m.event;
+    var title = m.isNew ? '新增場次' : (validDateLike(ev.date) ? md(ev.date) + ' ' + ev.series : '場次');
+    // 標題：日期＋系列。特別窄（300px 的側邊欄）時只留日期，看得出在改哪一場最要緊
+    var titleHtml = m.isNew || !validDateLike(ev.date) ? esc(title) : esc(md(ev.date)) + '<span class="t-series"> ' + esc(ev.series) + '</span>';
+    var bar = '<header class="bar"><button class="icon-btn back-list" data-act="back" aria-label="返回">' + I.back + '</button><h1 title="' + esc(title) + '">' + titleHtml + '</h1>' + siteBtn() +
+      (m.isNew ? '' : '<button class="icon-btn" data-act="ask-delete-event" aria-label="刪除這一場" title="刪除這一場">' + I.trash + '</button>') + '</header>';
+    var top = state.errors ? '<div class="errors" role="alert">' + esc(state.errors) + (state.stale ? '<br><button data-act="reload">放棄我的修改，重新讀取</button>' : '') + '</div>' : '';
+    if (SIDEBAR && state.held) top = '<div class="follow-note">你選了別的場次；這場有修改還沒存，存完才會跟著切換</div>' + top;
+    var talks = m.talks.map(talkBlock).join('');
+    var inner = top + eventBlock() +
+      '<div class="section-title">講題（照上台順序' + (canDrag && m.talks.length > 1 ? '，按住左邊拖拉調整' : '') + '）</div>' +
+      '<div class="list" id="talk-list">' + (talks || '<div class="empty">還沒有講題</div>') + '</div>' +
+      '<div style="margin-top:8px"><button class="add" data-act="add-talk">＋ 加一個講題</button></div>';
+    // 儲存中：頂端一條跑動的進度條，內容變淡、不能點，看得出「正在處理，所以暫時不能動」
+    var working = state.busy || state.following;
+    return '<section class="pane main-pane' + (working ? ' is-busy' : '') + '" aria-busy="' + working + '">' + bar + (working ? '<div class="progress" role="progressbar" aria-label="' + (state.busy ? '儲存中' : '切換中') + '"></div>' : '') +
+      '<div class="pane-body" data-scroll="main"><div class="pane-inner">' + inner + '</div></div>' + foot() + '</section>';
+  }
+  function sizeTools() {
+    return EMBED !== 'dialog' ? '' : '<span class="sizes" role="group" aria-label="視窗大小">' + [['s', '窄'], ['m', '中'], ['l', '寬']].map(function (z) {
+      return '<button type="button" data-act="size" data-v="' + z[0] + '" aria-pressed="' + (state.size === z[0]) + '">' + z[1] + '</button>';
+    }).join('') + '</span>';
+  }
+  // 視窗大小、深淺色只放在列表的標題列：編輯頁的標題列留給場次名稱，窄的時候才看得出在改哪一場
+  function validDateLike(s) { return /^\d{4}-\d{2}-\d{2}$/.test(s || ''); }
+
+  function foot() {
+    var m = state.model, c = changes(m), dbg = window.__DEBUG && state.timing ? '<div class="debug">' + esc(state.timing.fn) + '：伺服器 ' + state.timing.server + 'ms・總共 ' + state.timing.total + 'ms</div>' : '';
+    if (state.confirmDelete) {
+      var n = m.talks.filter(function (t) { return t.ref && !talkIsEmpty(talkPayload(t.data)); }).length;
+      // 直接刪、不能復原，所以先確認；活動只是取消的話，停辦比刪除好（訂閱日曆會自動劃掉）
+      return '<div class="foot guard"><div class="inner"><span class="note">刪除這一場' + (n ? '和 ' + n + ' 個講題' : '') + '？<br><small>活動取消請改成「停辦」</small></span>' +
+        '<button class="secondary" data-act="cancel-delete">取消</button><button class="primary danger-fill" data-act="delete-event">刪除</button></div></div>';
+    }
+    if (state.guard) {
+      return '<div class="foot guard"><div class="inner"><span class="note">' + (m.isNew ? '新場次還沒建立' : '有 ' + c.n + ' 處修改還沒存') + '</span>' +
+        '<button class="secondary danger" data-act="guard-leave">放棄修改</button><button class="primary" data-act="guard-stay">繼續編輯</button></div></div>';
+    }
+    var label = state.busy ? '儲存中' : m.isNew ? '建立場次' : c.n ? '儲存 ' + c.n + ' 處修改' + (c.del ? '（含刪除 ' + c.del + ' 個講題）' : '') : '沒有修改';
+    var enabled = !state.busy && (m.isNew || c.n > 0);
+    return '<div class="foot"><div class="inner"><button class="primary' + (state.busy ? ' busy' : '') + '" data-act="save"' + (enabled ? '' : ' disabled') + '>' + (state.busy ? '<span class="spinner" aria-hidden="true"></span>' : '') + esc(label) + '</button></div>' + dbg + '</div>';
+  }
+
+  function errList(list) { return list && list.length ? '<div class="errors" role="alert">' + esc(list.join('\n')) + '</div>' : ''; }
+
+  // 「在網站上看」：放在標題列右邊。網站每天早上才更新，還沒有這一場時按下去說明原因
+  function siteBtn() {
+    var m = state.model; if (!m || m.isNew) return '';
+    var saved = eventByKey(state.sel); if (!saved) return '';
+    var id = eventId(saved.date, saved.series);
+    return state.site[id] === false
+      ? '<button class="icon-btn site-btn missing" data-act="site-missing" aria-label="網站上還沒有這一場">' + I.ext + '</button>'
+      : '<a class="icon-btn site-btn" href="' + esc(siteUrl(saved)) + '" target="_blank" rel="noopener" aria-label="在網站上看這一場" title="在網站上看這一場">' + I.ext + '</a>';
+  }
+  function refreshSite() {
+    var el = app.querySelector('.main-pane .bar .site-btn');
+    if (el && state.model) swap(el, siteBtn());
+  }
+  // 分頁：基本資料／補充資料。分頁列跟著標題列固定在上方，捲到哪都切得回來
+  var MORE_ERR = { e: /共筆|宣傳|贊助|主題|系列/, t: /單位|網址|簡報|影片|授權|關鍵字/ };
+  function tabOfErr(kind, msg) { return MORE_ERR[kind].test(msg) ? 'more' : 'basic'; }
+  function tabsHtml(scope, kind, cur, filled, errs) {
+    var bad = { basic: false, more: false };
+    (errs || []).forEach(function (m) { bad[tabOfErr(kind, m)] = true; });
+    function b(v, label, extra) {
+      return '<button type="button" role="tab" data-act="tab-card" data-s="' + scope + '" data-v="' + v + '" aria-selected="' + (cur === v) + '">' + label + extra + (bad[v] ? '<span class="tab-dot" aria-label="有錯誤"></span>' : '') + '</button>';
+    }
+    return '<div class="tabs" role="tablist">' + b('basic', '基本資料', '') + b('more', '補充資料', '') + '</div>';
+  }
+  function eventFilled(f) { return [f.theme, f.notes_url, f.sponsor, f.memo].filter(Boolean).length + (f.promotions.length ? 1 : 0) + (f.series !== 'AI Monday' ? 1 : 0); }
+  function talkFilled(f) { return (f.speakers.some(function (s) { return s.affiliation || s.url; }) ? 1 : 0) + [f.slides_url, f.video, f.license, f.keywords].filter(Boolean).length; }
+  function eventBlock() {
+    var m = state.model, e = m.event, errs = m.errs && m.errs.event;
+    var when = [e.start_time && e.end_time ? e.start_time + '–' + e.end_time : '', e.format, e.venue].filter(Boolean).join('・');
+    var changed = !m.isNew && JSON.stringify(e) !== m.orig.event;
+    var badge = changed ? '<span class="badge">已修改</span>' : '';
+    var chev = '<button class="chev" data-act="toggle-event" aria-expanded="' + m.eventOpen + '" aria-label="' + (m.eventOpen ? '收合' : '展開編輯') + '場次資訊">' + I.chev + '</button>';
+    var head;
+    if (m.eventOpen) {
+      head = '<div class="sticky-head"><div class="block-head no-handle compact"><button class="summary" data-act="toggle-event"><div class="t">場次資訊' + badge + '</div></button>' + chev + '</div>' +
+        tabsHtml('e', 'e', m.eventTab || 'basic', eventFilled(e), errs) + '</div>';
+    } else {
+      // 日期與系列已經寫在上方標題列，卡片裡不再重複
+      var summary = '<div class="t" style="margin-bottom:4px">場次資訊' + badge + '</div><div class="row1"><span class="' + chipClass(e.status) + ' chip-left">' + esc(e.status || '未填狀態') + '</span><span class="meta">' + esc(when || (validDateLike(e.date) ? '' : '還沒選日期')) + '</span></div>' +
+        (e.theme ? '<div class="theme">' + esc(e.theme) + '</div>' : '') +
+        (e.sponsor ? '<div class="meta">贊助：' + esc(e.sponsor) + '</div>' : '');
+      head = '<div class="block-head no-handle"><button class="summary" data-act="toggle-event" aria-expanded="false"><div class="t" style="font-weight:400">' + summary + '</div></button>' + chev + '</div>';
+    }
+    var body = m.eventOpen ? '<div class="block-body">' + errList(errs) + eventFieldsHtml() + '</div>' : (errs && errs.length ? '<div class="block-body">' + errList(errs) + '</div>' : '');
+    return '<div class="block' + (errs && errs.length ? ' bad' : '') + '" id="b-event">' + head + body + '</div>';
+  }
+
+  function talkBlock(t, i) {
+    var m = state.model, d = t.data, errs = m.errs && m.errs.talks[t.uid];
+    var p = talkPayload(d), empty = talkIsEmpty(p);
+    var title = d.title || (empty ? '（預留空位）' : '（還沒有講題）');
+    var meta = empty ? '網站上顯示為「待邀約」' : [speakerText(d.speakers) || '還沒有講者', d.duration_min ? d.duration_min + ' 分鐘' : '', d.video ? '有錄影' : ''].filter(Boolean).join('・');
+    var state1 = !t.ref ? '新的' : t.deleted ? '' : cmpTalk(d) !== m.orig.talks[t.uid] ? '已修改' : '';
+    var waiting = t.deleted ? 0 : (t.pending || []).length;
+    var order = canDrag
+      ? '<button class="handle" aria-label="拖拉調整順序"' + (m.talks.length > 1 && !state.busy ? '' : ' disabled') + '>' + I.grip + '</button>'
+      : '<span class="updown"><button class="tool" data-act="up" data-i="' + i + '" aria-label="往上移"' + (i ? '' : ' disabled') + '>' + I.up + '</button><button class="tool" data-act="down" data-i="' + i + '" aria-label="往下移"' + (i < m.talks.length - 1 ? '' : ' disabled') + '>' + I.down + '</button></span>';
+    var right = t.deleted
+      ? '<button class="restore" data-act="restore" data-t="' + t.uid + '">復原</button>'
+      : '<button class="chev" data-act="toggle-talk" data-t="' + t.uid + '" aria-expanded="' + t.open + '" aria-label="' + (t.open ? '收合' : '展開編輯') + '">' + I.chev + '</button>';
+    var opened = t.open && !t.deleted;
+    // 觸控螢幕：標題列往左滑出「刪除」（像 LINE）。電腦沒有滑這個動作，保留標題列裡的刪除鈕
+    var delLabel = t.ref ? '刪除' : '拿掉';
+    var swiped = state.swiped === t.uid ? ' style="transform:translateX(-' + SWIPE_W + 'px)"' : '';
+    function swipe(row) {
+      if (t.deleted) return row;
+      return '<div class="swipe-wrap' + (swiped ? ' revealing' : '') + '" data-swipe="' + t.uid + '"><button class="swipe-del" data-act="remove-talk" data-t="' + t.uid + '" tabindex="-1">' + delLabel + '</button>' + row + '</div>';
+    }
+    // 展開時，標題列縮成一行並固定在上方：捲到下面時還知道自己在改哪一個，分頁也切得回來
+    var head = opened
+      ? '<div class="sticky-head">' + swipe('<div class="block-head compact"' + swiped + '>' + order +
+        '<button class="summary" data-act="toggle-talk" data-t="' + t.uid + '"><div class="t one-line">' + esc(title) + '</div></button>' +
+        '<span class="head-tools">' + (state1 ? '<span class="badge">' + state1 + '</span>' : '') + '<button class="remove" data-act="remove-talk" data-t="' + t.uid + '">' + delLabel + '</button>' + right + '</span></div>') +
+        tabsHtml(t.uid, 't', t.tab || 'basic', talkFilled(d), errs) + '</div>'
+      : swipe('<div class="block-head"' + swiped + '>' + order +
+        '<button class="summary" data-act="toggle-talk" data-t="' + t.uid + '"' + (t.deleted ? ' disabled' : '') + '><div class="t">' + esc(title) + (state1 ? '<span class="badge">' + state1 + '</span>' : '') + (waiting ? '<span class="badge sp-badge">講者修改 ' + waiting + '</span>' : '') + (t.deleted ? '<span class="badge">儲存時刪除</span>' : '') + '</div>' +
+        '<div class="meta">' + esc(meta) + '</div></button>' + right + '</div>');
+    // 講者修改不在這裡審（審核有自己的一頁），這裡只放入口
+    var goRev = waiting ? '<div class="review-link"><span>講者送來 ' + waiting + ' 筆修改</span><button type="button" class="rv-btn yes" data-act="goto-review" data-row="' + t.ref.row + '">去審核</button></div>' : '';
+    var body = opened ? '<div class="block-body">' + errList(errs) + goRev + talkFieldsHtml(t) + '</div>' : '';
+    return '<div class="block' + (errs && errs.length ? ' bad' : '') + (t.deleted ? ' deleted' : '') + '" id="b-' + t.uid + '" data-uid="' + t.uid + '">' + head + body + '</div>';
+  }
+
+  // ---------- 審核頁 ----------
+  // 待確認清單：有講者修改的講題，最早送出的排最上面
+  function reviewItems() {
+    var out = [];
+    if (!state.data) return out;
+    state.data.events.forEach(function (e) {
+      talksOf(e.key).forEach(function (t) {
+        if (t.pending && t.pending.length) out.push({ e: e, t: t, time: t.pending.map(function (p) { return p.time; }).sort()[0] });
+      });
+    });
+    return out.sort(function (a, b) { return a.time < b.time ? -1 : a.time > b.time ? 1 : 0; });
+  }
+  function findReview(row) { return reviewItems().filter(function (it) { return it.t.ref.row === row; })[0]; }
+  function reviewList() {
+    var items = reviewItems();
+    if (!items.length) return '<div class="empty">沒有等待確認的修改</div>';
+    return '<div class="list" style="margin-top:12px">' + items.map(function (it) {
+      var cur = state.mode === 'review' && state.review && state.review.row === it.t.ref.row;
+      return '<button class="card" data-act="open-review" data-row="' + it.t.ref.row + '" aria-current="' + (wide.matches && cur) + '">' +
+        '<div class="row1"><span class="date">' + md(it.e.date) + '</span><span class="series">' + esc(it.e.series) + '</span><span class="chip rv-chip">' + it.t.pending.length + ' 欄</span></div>' +
+        '<div class="theme">' + esc(it.t.title || speakerText(it.t.speakers) || '（還沒有講題）') + '</div>' +
+        '<div class="meta">改了：' + esc(it.t.pending.map(function (p) { return p.label; }).join('、')) + '</div>' +
+        '<div class="meta" style="font-size:12.5px">講者連結送出・' + esc(it.time) + '</div></button>';
+    }).join('') + '</div>';
+  }
+
+  // 「改一下再採用」的編輯器：依欄位類型給對的輸入方式
+  function rvEditor(p, d) {
+    var r = p.row, v = d.draft;
+    if (p.field === 'speakers') {
+      return '<div class="rv-edit">' + v.map(function (sp, i) {
+        return '<div class="sp-mini">' +
+          '<input type="text" data-rv="' + r + '" data-k="name" data-i="' + i + '" value="' + esc(sp.name) + '" placeholder="名字" autocomplete="off">' +
+          '<input type="text" data-rv="' + r + '" data-k="affiliation" data-i="' + i + '" value="' + esc(sp.affiliation) + '" placeholder="單位" autocomplete="off">' +
+          '<input type="url" data-rv="' + r + '" data-k="url" data-i="' + i + '" value="' + esc(sp.url) + '" placeholder="個人網址" autocomplete="off"></div>';
+      }).join('') + '<button type="button" class="add-link" data-act="rv-add-sp" data-r="' + r + '">＋ 加一位講者</button></div>';
+    }
+    if (p.field === 'license') {
+      return '<div class="rv-edit"><div class="chips-wrap"><div class="chips">' + state.boot.options.licenses.map(function (o) {
+        return '<button type="button" data-act="rv-lic" data-r="' + r + '" data-v="' + esc(o) + '" aria-pressed="' + (v === o) + '">' + esc(o) + '</button>';
+      }).join('') + '</div></div></div>';
+    }
+    if (p.field === 'title' || p.field === 'description') return '<div class="rv-edit"><textarea data-rv="' + r + '" rows="' + (p.field === 'title' ? 1 : 3) + '">' + esc(v) + '</textarea></div>';
+    var type = p.field === 'duration_min' ? 'number' : /url|video/.test(p.field) ? 'url' : 'text';
+    return '<div class="rv-edit"><input type="' + type + '" data-rv="' + r + '" value="' + esc(v) + '" autocomplete="off"' + (p.field === 'keywords' ? ' placeholder="用頓號分隔"' : '') + '></div>';
+  }
+  // 編輯器裡的值 ↔ 欄位的值（關鍵字在編輯器裡是一行字）
+  function toDraft(field, value) {
+    if (field === 'speakers') { var a = (value || []).map(function (x) { return { name: x.name || '', affiliation: x.affiliation || '', url: x.url || '' }; }); return a.length ? a : [{ name: '', affiliation: '', url: '' }]; }
+    if (field === 'keywords') return (value || []).join('、');
+    return value == null ? '' : String(value);
+  }
+  function fromDraft(field, draft) {
+    if (field === 'keywords') return String(draft || '').split(/[、,，]/).map(function (x) { return x.trim(); }).filter(Boolean);
+    if (field === 'speakers') return draft.filter(function (x) { return x.name || x.affiliation || x.url; });
+    return draft;
+  }
+
+  function reviewPane() {
+    var rv = state.review, it = rv && findReview(rv.row);
+    var bar = '<header class="bar"><button class="icon-btn back-list" data-act="back" aria-label="返回">' + I.back + '</button><h1>審核講者修改</h1></header>';
+    if (!it) return '<section class="pane main-pane">' + bar + '<div class="pane-body"><div class="placeholder-main">這筆已經處理完了</div></div></section>';
+    var t = it.t, cur = talkNorm(t);
+    var items = t.pending.map(function (p) {
+      var d = rv.decisions[p.row];
+      // 講者送出之後，這一欄又被改過：採用會蓋掉那次修改，要讓人知道
+      var changedSince = fieldText(p.field, cur[p.field]) !== p.oldText;
+      var now = d && d.editing ? rvEditor(p, d)
+        : '<div class="rv-now">' + esc((d && d.edited ? fieldText(p.field, d.value) : p.newText) || '（空白）') + (d && d.edited ? '<span class="badge">改過</span>' : '') + '</div>';
+      var acts = d && d.editing
+        ? '<button type="button" class="rv-btn yes" data-act="rv-edit-done" data-r="' + p.row + '">採用改過的版本</button><button type="button" class="rv-btn" data-act="rv-edit-cancel" data-r="' + p.row + '">取消</button>'
+        : d ? '<span class="rv-state">' + (d.taken ? (d.edited ? '改過後採用' : '採用') : '不採用') + '</span><button type="button" class="rv-btn" data-act="rv-undo" data-r="' + p.row + '">復原</button>'
+        : '<button type="button" class="rv-btn yes" data-act="rv-take" data-r="' + p.row + '">採用</button><button type="button" class="rv-btn" data-act="rv-reject" data-r="' + p.row + '">不採用</button>' +
+          '<button type="button" class="rv-btn" data-act="rv-edit" data-r="' + p.row + '">改一下再採用</button>';
+      return '<div class="rv-item' + (d && !d.editing ? ' done' : '') + '"><div class="rv-label">' + esc(p.label) + '</div>' +
+        '<div class="rv-was">' + esc(p.oldText || '（空白）') + '</div>' + now +
+        (changedSince && !(d && !d.editing) ? '<div class="rv-warn">講者送出之後，這一欄又被改過；採用會蓋掉那次修改</div>' : '') +
+        '<div class="rv-acts">' + acts + '</div></div>';
+    }).join('');
+    var undecided = t.pending.filter(function (p) { return !rv.decisions[p.row]; }).length;
+    var top = state.errors ? '<div class="errors" role="alert">' + esc(state.errors) + (state.stale ? '<br><button data-act="reload">重新讀取</button>' : '') + '</div>' : '';
+    var inner = top +
+      '<div class="card"><div class="row1"><span class="date">' + md(it.e.date) + '</span><span class="series">' + esc(it.e.series) + '</span></div>' +
+      '<div class="theme" style="font-weight:600">' + esc(t.title || speakerText(t.speakers) || '（還沒有講題）') + '</div>' +
+      '<div class="meta">講者連結送出・' + esc(it.time) + '</div></div>' +
+      '<div class="section-title" style="display:flex;justify-content:space-between;align-items:center"><span>講者改了 ' + t.pending.length + ' 欄</span>' +
+      (undecided > 1 ? '<button type="button" class="rv-btn" data-act="rv-all">剩下的全部採用</button>' : '') + '</div>' +
+      '<div class="review">' + items + '</div>';
+    return '<section class="pane main-pane' + (state.busy ? ' is-busy' : '') + '" aria-busy="' + !!state.busy + '">' + bar + (state.busy ? '<div class="progress" role="progressbar" aria-label="儲存中"></div>' : '') +
+      '<div class="pane-body" data-scroll="main"><div class="pane-inner">' + inner + '</div></div>' + reviewFoot(t) + '</section>';
+  }
+  function reviewFoot(t) {
+    var rv = state.review, ds = Object.keys(rv.decisions).map(function (k) { return rv.decisions[k]; });
+    if (state.guard) {
+      return '<div class="foot guard"><div class="inner"><span class="note">有 ' + ds.length + ' 個決定還沒確認</span>' +
+        '<button class="secondary danger" data-act="guard-leave">放棄</button><button class="primary" data-act="guard-stay">繼續審核</button></div></div>';
+    }
+    var taken = ds.filter(function (d) { return d.taken && !d.editing; }).length, rejected = ds.filter(function (d) { return !d.taken && !d.editing; }).length;
+    var editing = ds.some(function (d) { return d.editing; }), left = t.pending.length - ds.length;
+    var label = state.busy ? '確認中' : !ds.length ? '還沒有決定' : '確認' + (taken ? '・採用 ' + taken : '') + (rejected ? '・不採用 ' + rejected : '');
+    var enabled = !state.busy && ds.length && !editing;
+    return '<div class="foot"><div class="inner"><button class="primary' + (state.busy ? ' busy' : '') + '" data-act="rv-confirm"' + (enabled ? '' : ' disabled') + '>' +
+      (state.busy ? '<span class="spinner" aria-hidden="true"></span>' : '') + esc(label) + '</button></div>' +
+      '<div class="debug">' + (editing ? '先按「採用改過的版本」或「取消」' : left && ds.length ? '還有 ' + left + ' 欄沒決定，會留著下次再審' : '只會寫入這一個講題') + '</div></div>';
+  }
+  function pendingOf(row) { var it = findReview(state.review.row); return it && it.t.pending.filter(function (p) { return p.row === +row; })[0]; }
+  function confirmReview() {
+    var rv = state.review, it = findReview(rv.row), t = it.t;
+    var decisions = t.pending.filter(function (p) { return rv.decisions[p.row]; }).map(function (p) {
+      var d = rv.decisions[p.row];
+      return { row: p.row, field: p.field, taken: d.taken, value: d.taken ? (d.edited ? d.value : p.value) : null };
+    });
+    // 採用後的講題先在這裡檢查一次（跟伺服器同一份規則），錯了就不送
+    var next = talkNorm(t);
+    decisions.forEach(function (d) { if (d.taken) { var o = {}; o[d.field] = d.value; next[d.field] = talkNorm(Object.assign({}, t, o))[d.field]; } });
+    var errs = validateTalk(next);
+    if (errs.length) { state.errors = '採用後的講題有問題，先改一下：\n' + errs.join('\n'); render(); return; }
+    state.busy = true; state.errors = null; render();
+    call('api_review', { talkRef: t.ref, code: t.link_code, decisions: decisions }).then(function (r) {
+      state.busy = false; state.data = r.data; rebuildLater();
+      // 這個講題還有沒決定的就留在原地；處理完就跳下一筆
+      var again = findReview(rv.row), nextIt = reviewItems()[0];
+      if (again) { toast('已確認，還有 ' + again.t.pending.length + ' 欄沒決定'); openReview(rv.row, false); }
+      else if (nextIt) { toast('已確認，下一筆'); openReview(nextIt.t.ref.row); }
+      else { toast('全部處理完了'); state.review = null; state.mode = ''; render({ resetMain: true }); }
+    }).catch(function (e) { var m = errMsg(e); state.busy = false; state.stale = /^STALE:/.test(m); state.errors = m.replace(/^STALE:/, ''); render(); });
+  }
+
+  // ---------- 編輯者（管理者才看得到） ----------
+  // 一人一條連結：拿到連結的人不用登入就能編輯；停用他那條，其他人不受影響
+  function openEditors() {
+    state.mode = 'editors'; state.model = null; state.review = null; state.guard = null; state.errors = null;
+    state.eds = state.eds || { list: null, newName: '', newAdmin: false, armed: null, fresh: null };
+    render({ resetMain: true });
+    call('api_editors').then(function (r) { state.eds.list = r.editors; state.eds.base = r.linkBase; state.eds.me = r.me; render(); })
+      .catch(function (e) { state.errors = errMsg(e); render(); });
+  }
+  function editorsPane() {
+    var ed = state.eds || {}, list = ed.list;
+    var bar = '<header class="bar"><button class="icon-btn back-list" data-act="back" aria-label="返回">' + I.back + '</button><h1>編輯者</h1></header>';
+    var top = state.errors ? '<div class="errors" role="alert">' + esc(state.errors) + '</div>' : '';
+    var add = '<div class="card"><div class="field" style="margin-bottom:10px"><label for="ed-name">新增一位編輯者</label>' +
+      '<input id="ed-name" type="text" data-ed="name" value="' + esc(ed.newName || '') + '" placeholder="名字或暱稱" autocomplete="off"></div>' +
+      '<div class="chips-wrap"><div class="chips"><button type="button" data-act="ed-admin-new" aria-pressed="' + !!ed.newAdmin + '">管理者（可以管理編輯者）</button></div></div>' +
+      '<div style="margin-top:10px"><button type="button" class="rv-btn yes" data-act="ed-add">產生他的編輯連結</button></div></div>';
+    var rows = !list ? '<div class="loading">載入中…</div>' : !list.length ? '<div class="empty">還沒有編輯者。<br>用 Google 帳號登入的人不需要連結，不會列在這裡。</div>' :
+      list.map(function (e) {
+        var url = ed.base ? ed.base + '?e=' + e.key : '';
+        var armed = ed.armed === e.row;
+        return '<div class="card ed' + (e.enabled ? '' : ' off') + '"><div class="row1"><span class="date">' + esc(e.name) + '</span>' +
+          (e.admin ? '<span class="chip">管理者</span>' : '') + (!e.enabled ? '<span class="chip off">已停用</span>' : '') + '</div>' +
+          '<div class="meta">' + (e.lastUsed ? '最後使用 ' + esc(e.lastUsed) : '還沒用過') + (e.created ? '・' + esc(e.created) + ' 建立' : '') + '</div>' +
+          (e.enabled && url ? '<input type="text" class="link-url" readonly value="' + esc(url) + '" data-copy-ed="' + e.row + '" aria-label="' + esc(e.name) + ' 的編輯連結"' + (ed.fresh === e.row ? ' data-fresh="1"' : '') + '>' : '') +
+          '<div class="rv-acts">' + (e.enabled && url ? '<button type="button" class="rv-btn yes" data-act="ed-copy" data-row="' + e.row + '">複製連結</button>' : '') +
+          '<button type="button" class="rv-btn" data-act="ed-toggle-admin" data-row="' + e.row + '">' + (e.admin ? '拿掉管理者' : '設為管理者') + '</button>' +
+          (e.enabled ? '<button type="button" class="rv-btn' + (armed ? ' danger' : '') + '" data-act="ed-disable" data-row="' + e.row + '">' + (armed ? '確定停用？再按一次' : '停用') + '</button>'
+            : '<button type="button" class="rv-btn" data-act="ed-enable" data-row="' + e.row + '">重新啟用</button>') + '</div></div>';
+      }).join('');
+    var inner = top + '<p class="meta" style="margin:0 2px 12px">拿到編輯連結的人不用登入就能修改全部資料。連結不要貼在公開的地方；外流了就停用那一條，再產生新的。</p>' +
+      add + '<div class="section-title">目前的編輯者</div><div class="list">' + rows + '</div>';
+    var working = state.busy;
+    return '<section class="pane main-pane' + (working ? ' is-busy' : '') + '">' + bar + (working ? '<div class="progress" role="progressbar" aria-label="處理中"></div>' : '') +
+      '<div class="pane-body" data-scroll="main"><div class="pane-inner">' + inner + '</div></div></section>';
+  }
+  function edCall(fn, args, done) {
+    state.busy = true; state.errors = null; render();
+    call.apply(null, [fn].concat(args)).then(function (r) {
+      state.busy = false; state.eds.list = r.editors; state.eds.base = r.linkBase; state.eds.armed = null; if (done) done(r); render();
+    }).catch(function (e) { state.busy = false; state.errors = errMsg(e); render(); });
+  }
+  function edByRow(row) { return (state.eds.list || []).filter(function (e) { return e.row === +row; })[0]; }
+
+  // ---------- 講者連結 ----------
+  function linkHtml(t) {
+    if (!state.boot.speakerUrl) return '';
+    var e = state.model.event, exp = validDateLike(e.date) ? linkExpiry(e.date) : '';
+    var alive = exp && today() <= exp, code = t.data.link_code, body;
+    if (!t.ref) body = '<div class="hint">先儲存這個講題，才能產生講者連結</div>';
+    else if (!code) body = '<button type="button" class="rv-btn yes" data-act="link-create" data-t="' + t.uid + '">產生講者連結</button>' +
+      '<div class="hint">寄給講者後，他不用登入就能修改這個講題；修改會先送到這裡等你確認。</div>';
+    else body = '<input type="text" class="link-url" readonly value="' + esc(state.boot.speakerUrl + '?k=' + code) + '" aria-label="講者連結" data-copy="' + t.uid + '">' +
+      '<div class="rv-acts"><button type="button" class="rv-btn yes" data-act="link-copy" data-t="' + t.uid + '">複製連結</button>' +
+      '<button type="button" class="rv-btn' + (t.revokeArmed ? ' danger' : '') + '" data-act="link-revoke" data-t="' + t.uid + '">' + (t.revokeArmed ? '確定停用？再按一次' : '停用') + '</button></div>' +
+      '<div class="hint">' + (alive ? '講座結束 30 天後自動失效（' + esc(mdShort(exp)) + '）' : '已經過期（' + esc(mdShort(exp)) + '），講者打不開了') + '</div>';
+    return '<div class="field"><span class="label">講者連結</span>' + body + '</div>';
+  }
+
+  // 複製連結：剪貼簿 API 在 GAS 的 iframe 裡可能被擋，就退回選取文字＋execCommand
+  function copyLink(t) {
+    var input = app.querySelector('[data-copy="' + t.uid + '"]'), text = input ? input.value : '';
+    function fallback() {
+      try { input.focus(); input.select(); var ok = document.execCommand('copy'); toast(ok ? '已複製講者連結' : '請手動選取連結複製'); } catch (e) { toast('請手動選取連結複製'); }
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { toast('已複製講者連結'); }, fallback);
+    else fallback();
+  }
+
+  // ---------- 欄位 ----------
+  // scope：'e'＝場次，數字＝講題的 uid
+  function chips(scope, name, options, value) {
+    return '<div class="chips-wrap"><div class="chips" role="group">' + options.map(function (o) {
+      return '<button type="button" data-chip="' + name + '" data-s="' + scope + '" data-v="' + esc(o) + '" aria-pressed="' + (o === value) + '">' + esc(o) + '</button>';
+    }).join('') + '</div></div>';
+  }
+  function text(scope, name, label, value, opt) {
+    opt = opt || {};
+    var id = 'f-' + scope + '-' + name, attrs = ' id="' + id + '" data-s="' + scope + '" data-f="' + name + '"';
+    var input = opt.area
+      ? '<textarea' + attrs + (opt.short ? ' class="short"' : '') + ' rows="' + (opt.rows || 1) + '"' + (opt.placeholder ? ' placeholder="' + esc(opt.placeholder) + '"' : '') + '>' + esc(value) + '</textarea>'
+      : '<input' + attrs + ' type="' + (opt.type || 'text') + '" value="' + esc(value) + '"' + (opt.inputmode ? ' inputmode="' + opt.inputmode + '"' : '') + (opt.placeholder ? ' placeholder="' + esc(opt.placeholder) + '"' : '') + ' autocomplete="off">';
+    return '<div class="field"><label for="' + id + '">' + esc(label) + '</label>' + input + (opt.hint ? '<div class="hint">' + esc(opt.hint) + '</div>' : '') + '</div>';
+  }
+  // 基本資料：講座前就要知道的（日期、狀態、時間、形式）。地點與會議網址依形式才出現
+  // 補充資料：比較少動的（系列、主題、共筆、宣傳、贊助、備註）
+  function eventFieldsHtml() {
+    var m = state.model, f = m.event, o = state.boot.options;
+    var other = m.otherSeries || (f.series !== '' && o.series.indexOf(f.series) < 0);
+    // 欄位裡已經有值就照樣顯示，免得換了形式之後資料藏起來還被存進去
+    var needVenue = f.format === '實體' || f.format === '混合' || !!f.venue;
+    var needMeet = f.format === '線上' || f.format === '混合' || !!f.meeting_url;
+    var promos = f.promotions.map(function (p, i) {
+      return '<div class="prow">' + (canDrag && f.promotions.length > 1 ? '<button type="button" class="handle phandle" aria-label="拖拉調整順序">' + I.grip + '</button>' : '') +
+        '<textarea class="short" data-s="e" data-list="promotions" data-i="' + i + '" rows="1" aria-label="宣傳內容" placeholder="例如：1/9 g0v 黑客松，報名網址…">' + esc(p) + '</textarea>' +
+        '<button type="button" class="x" data-act="rm-promo" data-i="' + i + '" aria-label="移除這則宣傳">' + I.x + '</button></div>';
+    }).join('');
+    if ((m.eventTab || 'basic') === 'basic') return text('e', 'date', '日期', f.date, { type: 'date' }) +
+      '<div class="field"><span class="label">狀態</span>' + chips('e', 'status', o.status, f.status) + '</div>' +
+      '<div class="two">' + text('e', 'start_time', '開始', f.start_time, { type: 'time' }) + text('e', 'end_time', '結束', f.end_time, { type: 'time' }) + '</div>' +
+      '<div class="field"><span class="label">形式</span>' + chips('e', 'format', o.formats, f.format) + '</div>' +
+      (needVenue ? text('e', 'venue', '地點', f.venue, { placeholder: '場地名稱與地址' }) : '') +
+      (needMeet ? text('e', 'meeting_url', '線上會議網址（不公開）', f.meeting_url, { type: 'url', inputmode: 'url', placeholder: 'https://' }) : '');
+    return '<div class="field"><span class="label">系列</span>' + chips('e', 'series', o.series.concat(['其他']), other ? '其他' : f.series) +
+      (other ? '<input style="margin-top:8px" data-s="e" data-f="series" type="text" value="' + esc(f.series) + '" placeholder="系列名稱" aria-label="系列名稱" autocomplete="off">' : '') + '</div>' +
+      text('e', 'theme', '場次主題', f.theme, { area: true, short: true, placeholder: '主題場才需要填' }) +
+      text('e', 'notes_url', '共筆', f.notes_url, { type: 'url', inputmode: 'url', placeholder: 'https://' }) +
+      '<div class="field"><span class="label">宣傳事項</span><div id="promo-list">' + promos + '</div><button type="button" class="add-link" data-act="add-promo">＋ 加一則宣傳</button></div>' +
+      text('e', 'sponsor', '贊助單位', f.sponsor, { placeholder: '網站會顯示「感謝 ○○ 贊助」' }) +
+      text('e', 'memo', '備註（只有試算表看得到）', f.memo, { area: true, short: true });
+  }
+  // 基本資料：排講座時就要填的（講題、簡介、講者、長度）
+  // 補充資料：講座後才補、或比較少用的（單位、網址、簡報、影片、授權、關鍵字）
+  function talkFieldsHtml(t) {
+    var f = t.data, o = state.boot.options, u = t.uid;
+    var names = f.speakers.map(function (s, i) {
+      return '<div class="prow"><input type="text" data-s="' + u + '" data-sp="name" data-i="' + i + '" value="' + esc(s.name) + '" placeholder="名字" aria-label="第 ' + (i + 1) + ' 位講者" autocomplete="off">' +
+        (f.speakers.length > 1 ? '<button type="button" class="x" data-act="rm-speaker" data-t="' + u + '" data-i="' + i + '" aria-label="移除這位講者">' + I.x + '</button>' : '') + '</div>';
+    }).join('');
+    if ((t.tab || 'basic') === 'basic') return text(u, 'title', '講題', f.title, { area: true, short: true, placeholder: '問答時間寫 QA；整張留空＝預留空位' }) +
+      text(u, 'description', '簡介', f.description, { area: true, rows: 3 }) +
+      '<div class="field"><span class="label">講者</span>' + names + '<button type="button" class="add-link" data-act="add-speaker" data-t="' + u + '">＋ 加一位講者</button></div>' +
+      '<div class="field inline"><label for="f-' + u + '-duration_min">時間長度<small>（分鐘）</small></label><input id="f-' + u + '-duration_min" data-s="' + u + '" data-f="duration_min" type="number" inputmode="numeric" value="' + esc(f.duration_min) + '" autocomplete="off"></div>';
+    // 講者：一位一列，兩位以上可以拖拉換順序（基本資料裡的順序跟著變）；點開才出現單位與網址，一次開一位
+    var many = f.speakers.length > 1;
+    var spOpen = t.spOpen != null ? t.spOpen : (many ? null : 0);
+    var detail = f.speakers.map(function (s, i) {
+      var open = spOpen === i;
+      var meta = [s.affiliation, s.url].filter(Boolean).join('・') || '還沒填單位、網址';
+      return '<div class="sprow' + (open ? ' open' : '') + '">' +
+        '<div class="sprow-head">' + (canDrag && many ? '<button type="button" class="handle shandle" aria-label="拖拉調整講者順序">' + I.grip + '</button>' : '') +
+        '<button type="button" class="summary" data-act="toggle-sp" data-t="' + u + '" data-i="' + i + '"><div class="t one-line">' + esc(s.name || '第 ' + (i + 1) + ' 位講者') + '</div><div class="meta one-line">' + esc(meta) + '</div></button>' +
+        '<button type="button" class="chev" data-act="toggle-sp" data-t="' + u + '" data-i="' + i + '" aria-expanded="' + open + '" aria-label="' + (open ? '收合' : '展開') + '單位與網址">' + I.chev + '</button></div>' +
+        (open ? '<div class="sprow-body">' +
+          '<input type="text" data-s="' + u + '" data-sp="affiliation" data-i="' + i + '" value="' + esc(s.affiliation) + '" placeholder="單位（可以接單位官網）" aria-label="講者單位" autocomplete="off">' +
+          '<input type="url" inputmode="url" data-s="' + u + '" data-sp="url" data-i="' + i + '" value="' + esc(s.url) + '" placeholder="個人網址" aria-label="講者網址" autocomplete="off"></div>' : '') +
+        '</div>';
+    }).join('');
+    return '<div class="field"><span class="label">講者</span><div class="sp-list" id="sp-list-' + u + '">' + detail + '</div></div>' +
+        text(u, 'slides_url', '簡報', f.slides_url, { type: 'url', inputmode: 'url', placeholder: 'https://' }) +
+        '<div class="field"><span class="label">錄影授權</span>' + chips(u, 'license', o.licenses, f.license) + '</div>' +
+        (f.license === '無錄影' ? '' : text(u, 'video', '影片', f.video, { type: 'url', inputmode: 'url', placeholder: 'YouTube 網址，可以帶時間點' })) +
+        text(u, 'keywords', '關鍵字', f.keywords, { placeholder: '用頓號分隔，例如：地端模型、醫療' }) + linkHtml(t);
+  }
+
+  // ---------- 重畫 ----------
+  var sortable = null, promoSortable = null, spSortable = null;
+  function fadeChips(el) {
+    var w = el.parentNode;
+    w.classList.toggle('fade-l', el.scrollLeft > 2);
+    w.classList.toggle('fade-r', el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+  }
+  app.addEventListener('scroll', function (ev) { if (ev.target.classList && ev.target.classList.contains('chips')) fadeChips(ev.target); }, true);
+  window.addEventListener('resize', function () { app.querySelectorAll('.chips').forEach(fadeChips); });
+  function grow(el) { el.style.height = 'auto'; el.style.height = (el.scrollHeight + 2) + 'px'; }
+  function focusKey(el) {
+    if (!el || !el.dataset) return null;
+    var keys = ['s', 'f', 'sp', 'list', 'i', 'q'].filter(function (k) { return el.dataset[k] != null; });
+    if (!keys.length || !(el.dataset.f || el.dataset.sp || el.dataset.list || el.dataset.q)) return null;
+    return keys.map(function (k) { return '[data-' + k + '="' + el.dataset[k] + '"]'; }).join('');
+  }
+  // 拖拉中不准整頁重畫：重畫會把正在拖的列表換掉，拖拉就斷了。
+  // 拖拉期間有人要重畫（例如背景查網站的結果回來），先記著，放手後再畫
+  var dragging = false, pendingRender = null;
+  function dragStart() { dragging = true; }
+  function dragEnd() { dragging = false; }
+  function flushRender() { if (pendingRender) { var o = pendingRender; pendingRender = null; render(o); } }
+  function render(opt) {
+    opt = opt || {};
+    if (dragging) { pendingRender = opt; return; }
+    pendingRender = null;
+    ensureSelection();
+    // 保住兩欄各自的捲動位置與焦點：點選項、打字時畫面不准跳
+    var scroll = {};
+    app.querySelectorAll('[data-scroll]').forEach(function (el) { scroll[el.dataset.scroll] = el.scrollTop; });
+    var a = document.activeElement, fk = focusKey(a), caret = a && a.selectionStart;
+
+    if (sortable) { sortable.destroy(); sortable = null; }
+    if (promoSortable) { promoSortable.destroy(); promoSortable = null; }
+    if (spSortable) { spSortable.destroy(); spSortable = null; }
+    app.innerHTML = '<div class="shell" data-mode="' + state.mode + '">' + listPane() + mainPane() + '</div>';
+
+    app.querySelectorAll('textarea').forEach(grow);
+    app.querySelectorAll('.chips').forEach(fadeChips);
+    if (state.glow) markGlow(false);
+    app.querySelectorAll('[data-scroll]').forEach(function (el) {
+      var k = el.dataset.scroll;
+      if (k === 'main' && opt.resetMain) return;
+      if (scroll[k] != null) el.scrollTop = scroll[k];
+    });
+    if (fk) {
+      var el = app.querySelector(fk);
+      if (el) { el.focus({ preventScroll: true }); try { if (caret != null) el.setSelectionRange(caret, caret); } catch (e) {} }
+    }
+    var tl = document.getElementById('talk-list');
+    if (canDrag && tl && state.model && state.model.talks.length > 1 && !state.busy) {
+      var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      sortable = Sortable.create(tl, { handle: '.handle', draggable: '.block', animation: reduce ? 0 : 150,
+        onStart: function () { dragStart(tl); },
+        onEnd: function (ev) { dragEnd(tl); if (ev.oldIndex !== ev.newIndex) move(ev.oldIndex, ev.newIndex); else flushRender(); } });
+    }
+    var openTalk = state.model && state.model.talks.filter(function (t) { return t.open && !t.deleted; })[0];
+    var sl = openTalk && document.getElementById('sp-list-' + openTalk.uid);
+    if (canDrag && sl && openTalk.data.speakers.length > 1) {
+      spSortable = Sortable.create(sl, { handle: '.shandle', draggable: '.sprow', animation: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 150,
+        onStart: function () { dragStart(); },
+        onEnd: function (ev) {
+          dragEnd();
+          if (ev.oldIndex === ev.newIndex) { flushRender(); return; }
+          var sp = openTalk.data.speakers, op = openTalk.spOpen;
+          var openSp = op != null && op >= 0 ? sp[op] : null; // 展開的那位跟著搬
+          sp.splice(ev.newIndex, 0, sp.splice(ev.oldIndex, 1)[0]);
+          openTalk.spOpen = openSp ? sp.indexOf(openSp) : op;
+          render();
+        } });
+    }
+    var pl = document.getElementById('promo-list');
+    if (canDrag && pl && state.model.event.promotions.length > 1) {
+      promoSortable = Sortable.create(pl, { handle: '.phandle', draggable: '.prow',
+        onStart: function () { dragStart(pl); }, animation: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 150,
+        onEnd: function (ev) {
+          dragEnd(pl);
+          if (ev.oldIndex === ev.newIndex) { flushRender(); return; }
+          var ps = state.model.event.promotions; ps.splice(ev.newIndex, 0, ps.splice(ev.oldIndex, 1)[0]); render();
+        } });
+    }
+  }
+  wide.addEventListener('change', function () { render(); });
+
+  function move(from, to) {
+    var ts = state.model.talks;
+    ts.splice(to, 0, ts.splice(from, 1)[0]);
+    render();
+  }
+  // 一次只開一張卡片（場次或某個講題）。收起來的卡片，改過的內容照樣保留。
+  // 上面的卡片收起來時下面的會往上跳，所以打開後把它捲到畫面頂端
+  function openOnly(target) {
+    var m = state.model;
+    m.eventOpen = target === 'e';
+    m.talks.forEach(function (t) { t.open = t.uid === target; });
+    state.swiped = null;
+    render();
+    if (target != null) scrollTo(target === 'e' ? 'b-event' : 'b-' + target);
+  }
+  function talkByUid(u) { return state.model.talks.filter(function (t) { return String(t.uid) === String(u); })[0]; }
+
+  // ---------- 存檔 ----------
+  function scrollTo(id) {
+    var el = document.getElementById(id), body = app.querySelector('[data-scroll=main]');
+    if (el && body) body.scrollTop += el.getBoundingClientRect().top - body.getBoundingClientRect().top - 12;
+  }
+  function save() {
+    var m = state.model;
+    var live = m.talks.filter(function (t) { return !t.deleted; })
+      .filter(function (t) { return t.ref || !talkIsEmpty(talkPayload(t.data)); }); // 新加了但什麼都沒填的卡片，不存
+    // 跟伺服器同一份規則（lib.js），填錯當下就知道
+    var others = state.data.events.filter(function (e) { return !m.eventRef || e.ref.row !== m.eventRef.row; });
+    var errs = { event: validateEvent(m.event, others), talks: {} }, first = null;
+    // 有錯的卡片自動展開，並切到有錯的那個分頁（兩個分頁都有錯就先看基本資料）
+    function errTab(kind, list) { return list.some(function (x) { return tabOfErr(kind, x) === 'basic'; }) ? 'basic' : 'more'; }
+    if (errs.event.length) { m.eventTab = errTab('e', errs.event); first = 'e'; }
+    live.forEach(function (t) {
+      var p = talkPayload(t.data);
+      var e = talkIsEmpty(p) ? [] : validateTalk(p);
+      if (e.length) { errs.talks[t.uid] = e; t.tab = errTab('t', e); first = first || t.uid; }
+    });
+    // 有錯的卡片都標紅框，先打開第一張
+    if (first != null) { m.errs = errs; state.errors = null; openOnly(first); return; }
+    m.errs = null; state.busy = true; state.errors = null; render();
+    call('api_saveEventAll', { event: m.event, eventRef: m.eventRef, talks: live.map(function (t) { return talkPayload(t.data); }), knownRefs: m.knownRefs }).then(function (r) {
+      state.busy = false; state.data = r.data; toast(m.isNew ? '已建立' : '已儲存'); rebuildLater();
+      openEvent(r.key, m.isNew);
+    }).catch(function (e) {
+      var msg = errMsg(e); state.busy = false;
+      state.stale = msg.indexOf('STALE:') === 0;
+      state.errors = state.stale ? msg.replace(/^STALE:/, '') + '\n為了不蓋掉別人的修改，這次沒有存。你的修改還在畫面上，可以先抄下來。'
+        : msg + (state.boot.user ? '\n\n目前登入的 Google 帳號：' + state.boot.user + '。如果是權限不夠，可能是登錯帳號。' : '');
+      render(); var body = app.querySelector('[data-scroll=main]'); if (body) body.scrollTop = 0;
+    });
+  }
+
+  function refresh(after) {
+    state.refreshing = true; render();
+    call('api_refresh').then(function (r) {
+      state.refreshing = false; state.data = r.data; state.errors = null; state.stale = false;
+      if (state.mode && state.sel && eventByKey(state.sel)) openEvent(state.sel, false);
+      else if (state.mode && state.model && state.model.isNew) render();
+      else toList();
+      toast('已從試算表重新讀取'); if (after) after();
+    }).catch(function (e) { state.refreshing = false; state.errors = errMsg(e); render(); });
+  }
+
+  // ---------- 事件 ----------
+  function scopeData(s) { return s === 'e' ? state.model.event : talkByUid(s).data; }
+  app.addEventListener('input', function (ev) {
+    var el = ev.target;
+    if (el.tagName === 'TEXTAREA') grow(el);
+    // 搜尋：注音／倉頡組字中不重畫，組完字（compositionend）才搜
+    if (el.dataset.q) { state.q = el.value; if (!ev.isComposing) render(); return; }
+    if (el.dataset.ed && state.eds) { state.eds.newName = el.value; return; }
+    if (el.dataset.rv && state.review) {
+      var dr = state.review.decisions[el.dataset.rv];
+      if (dr) { if (el.dataset.k) dr.draft[+el.dataset.i][el.dataset.k] = el.value; else dr.draft = el.value; }
+      return;
+    }
+    if (!state.model || el.dataset.s == null) return;
+    var d = scopeData(el.dataset.s);
+    if (el.dataset.f) d[el.dataset.f] = el.value;
+    else if (el.dataset.sp) d.speakers[+el.dataset.i][el.dataset.sp] = el.value;
+    else if (el.dataset.list) d[el.dataset.list][+el.dataset.i] = el.value;
+    clearErrs(el.dataset.s);
+    refreshChrome();
+  });
+  app.addEventListener('compositionend', function (ev) { if (ev.target.dataset && ev.target.dataset.q) { state.q = ev.target.value; render(); } });
+  // 打字時只換掉卡片標題列與底部按鈕，不整頁重畫：
+  // 整頁重畫會打斷輸入法組字，手機上從一欄點到另一欄時也會把剛點的那欄重畫掉、鍵盤收起來
+  function swap(oldEl, html, sel) {
+    if (!oldEl) return;
+    var tmp = document.createElement('div'); tmp.innerHTML = html;
+    var fresh = sel ? tmp.querySelector(sel) : tmp.firstElementChild;
+    if (fresh) oldEl.replaceWith(fresh);
+  }
+  // 一動到那張卡片，就拿掉它的錯誤標示（要等下次按儲存才會再檢查）
+  function clearErrs(scope) {
+    var m = state.model; if (!m.errs) return;
+    var had = scope === 'e' ? m.errs.event && m.errs.event.length : m.errs.talks[scope];
+    if (!had) return;
+    if (scope === 'e') m.errs.event = []; else delete m.errs.talks[scope];
+    var blk = app.querySelector(scope === 'e' ? '#b-event' : '#b-' + scope);
+    if (blk) { blk.classList.remove('bad'); var er = blk.querySelector('.block-body > .errors'); if (er) er.remove(); }
+  }
+  function refreshChrome() {
+    var m = state.model;
+    swap(app.querySelector('.main-pane .foot'), foot());
+    swap(app.querySelector('#b-event > .block-head, #b-event > .sticky-head'), eventBlock(), '.block-head, .sticky-head');
+    m.talks.forEach(function (t, i) { swap(app.querySelector('#b-' + t.uid + ' > .block-head, #b-' + t.uid + ' > .sticky-head'), talkBlock(t, i), '.block-head, .sticky-head'); });
+  }
+
+  app.addEventListener('click', function (ev) {
+    if (swallow) {
+      var hit = swallow.until > Date.now() && ev.target.closest('[data-swipe="' + swallow.uid + '"]') && !ev.target.closest('.swipe-del');
+      swallow = null;
+      if (hit) { ev.preventDefault(); return; }
+    }
+    // 有一列滑開著：點刪除就刪，點其他地方先把它收回去
+    if (state.swiped != null && !ev.target.closest('.swipe-del')) { closeSwipe(); ev.preventDefault(); return; }
+    var chip = ev.target.closest('[data-chip]');
+    if (chip) {
+      var s = chip.dataset.s, d = scopeData(s), name = chip.dataset.chip, v = chip.dataset.v;
+      if (name === 'series') { // 系列不能是空的，所以再點一次不取消
+        if (v === '其他') { if (!state.model.otherSeries) { state.model.otherSeries = true; d.series = ''; } } else { state.model.otherSeries = false; d.series = v; }
+      } else d[name] = d[name] === v ? '' : v; // 再點一次取消
+      clearErrs(s); render(); return;
+    }
+    var b = ev.target.closest('[data-act]');
+    if (!b) return;
+    var act = b.dataset.act, i = +b.dataset.i, t = b.dataset.t != null ? talkByUid(b.dataset.t) : null;
+    if (act === 'theme') { toggleTheme(); return; }
+    if (act === 'size') { setSize(b.dataset.v); render(); return; }
+    if (act === 'guard-stay') { state.guard = null; render(); return; }
+    if (act === 'guard-leave') { var run = state.guard.run; state.guard = null; state.model = null; state.review = null; run(); return; }
+    if (state.busy) return;
+    switch (act) {
+      case 'back': leave(toList); break;
+      case 'refresh': leave(function () { refresh(); }); break;
+      case 'reload': state.model = null; refresh(); break;
+      case 'tab': {
+        var v = b.dataset.v;
+        // 電腦版右邊跟著換：切到待確認就打開第一筆，切回場次就打開場次
+        leave(function () { state.list = v; if (wide.matches) { state.mode = ''; state.model = null; state.review = null; } render({ resetMain: true }); });
+        break;
+      }
+      case 'open-review': { var rr = +b.dataset.row; if (!(state.mode === 'review' && state.review && state.review.row === rr)) leave(function () { openReview(rr); }); break; }
+      case 'goto-review': { var gr = +b.dataset.row; leave(function () { state.list = 'review'; openReview(gr); }); break; }
+      case 'clear-q': state.q = ''; render(); break;
+      case 'open': if (b.dataset.key !== state.sel || !state.mode) leave(function () { openEvent(b.dataset.key); }); break;
+      case 'new-event': leave(newEvent); break;
+      case 'toggle-event': openOnly(state.model.eventOpen ? null : 'e'); break;
+      case 'toggle-sp': {
+        var many2 = t.data.speakers.length > 1, cur = t.spOpen != null ? t.spOpen : (many2 ? null : 0);
+        t.spOpen = cur === i ? -1 : i; render(); break;
+      }
+      case 'ask-delete-event': state.confirmDelete = true; state.guard = null; render(); break;
+      case 'cancel-delete': state.confirmDelete = false; render(); break;
+      case 'delete-event': {
+        var dm = state.model; state.confirmDelete = false; state.busy = true; render();
+        call('api_deleteEvent', { eventRef: dm.eventRef, knownRefs: dm.knownRefs }).then(function (r) {
+          state.busy = false; state.data = r.data; state.model = null; state.sel = null; state.mode = '';
+          toast('已刪除'); rebuildLater(); render();
+        }).catch(function (e) { var msg = errMsg(e); state.busy = false; state.stale = /^STALE:/.test(msg); state.errors = msg.replace(/^STALE:/, ''); render(); });
+        break;
+      }
+      case 'rv-take': case 'rv-reject': state.review.decisions[b.dataset.r] = { taken: act === 'rv-take' }; render(); break;
+      case 'rv-all': (findReview(state.review.row).t.pending || []).forEach(function (p) { if (!state.review.decisions[p.row]) state.review.decisions[p.row] = { taken: true }; }); render(); break;
+      case 'rv-undo': delete state.review.decisions[b.dataset.r]; render(); break;
+      case 'rv-edit': { var pe = pendingOf(b.dataset.r); state.review.decisions[b.dataset.r] = { taken: true, editing: true, draft: toDraft(pe.field, pe.value) }; render(); break; }
+      case 'rv-edit-cancel': delete state.review.decisions[b.dataset.r]; render(); break;
+      case 'rv-edit-done': { var pd = pendingOf(b.dataset.r), dd = state.review.decisions[b.dataset.r]; dd.value = fromDraft(pd.field, dd.draft); dd.edited = true; dd.editing = false; render(); break; }
+      case 'rv-add-sp': state.review.decisions[b.dataset.r].draft.push({ name: '', affiliation: '', url: '' }); render(); break;
+      case 'rv-lic': { var dl = state.review.decisions[b.dataset.r]; dl.draft = dl.draft === b.dataset.v ? '' : b.dataset.v; render(); break; }
+      case 'rv-confirm': confirmReview(); break;
+      case 'link-create':
+        state.busy = true; render();
+        call('api_linkCreate', t.ref).then(function (r) {
+          state.busy = false; state.data = r.data; t.data.link_code = r.code; toast('已產生講者連結'); render();
+        }).catch(function (e) { state.busy = false; state.errors = errMsg(e).replace(/^STALE:/, ''); render(); });
+        break;
+      case 'link-copy': copyLink(t); break;
+      case 'link-revoke':
+        if (!t.revokeArmed) { t.revokeArmed = true; render(); break; }
+        t.revokeArmed = false; state.busy = true; render();
+        call('api_linkRevoke', t.ref).then(function (r) {
+          state.busy = false; state.data = r.data; t.data.link_code = ''; toast('已停用，講者打不開這條連結了'); render();
+        }).catch(function (e) { state.busy = false; state.errors = errMsg(e).replace(/^STALE:/, ''); render(); });
+        break;
+      case 'open-editors': leave(openEditors); break;
+      case 'ed-admin-new': state.eds.newAdmin = !state.eds.newAdmin; render(); break;
+      case 'ed-add': {
+        var nm = String(state.eds.newName || '').trim();
+        if (!nm) { state.errors = '請先填名字'; render(); break; }
+        edCall('api_editorAdd', [nm, !!state.eds.newAdmin], function (r) {
+          var added = r.editors.filter(function (e) { return e.name === nm && e.enabled; }).pop();
+          state.eds.newName = ''; state.eds.newAdmin = false; state.eds.fresh = added && added.row;
+          toast('已產生 ' + nm + ' 的編輯連結，記得複製給他');
+        });
+        break;
+      }
+      case 'ed-copy': {
+        var inp = app.querySelector('[data-copy-ed="' + b.dataset.row + '"]');
+        if (inp) { var tx = inp.value; if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(tx).then(function () { toast('已複製編輯連結'); }, function () { inp.select(); try { document.execCommand('copy'); toast('已複製編輯連結'); } catch (e) {} }); else { inp.select(); try { document.execCommand('copy'); toast('已複製編輯連結'); } catch (e) {} } }
+        break;
+      }
+      case 'ed-disable': {
+        if (state.eds.armed !== +b.dataset.row) { state.eds.armed = +b.dataset.row; render(); break; }
+        var ex = edByRow(b.dataset.row); edCall('api_editorSet', [ex.row, ex.key, { enabled: false }], function () { toast('已停用 ' + ex.name + ' 的連結'); });
+        break;
+      }
+      case 'ed-enable': { var en = edByRow(b.dataset.row); edCall('api_editorSet', [en.row, en.key, { enabled: true }], function () { toast('已重新啟用'); }); break; }
+      case 'ed-toggle-admin': { var ea = edByRow(b.dataset.row); edCall('api_editorSet', [ea.row, ea.key, { admin: !ea.admin }]); break; }
+      case 'tab-card': if (b.dataset.s === 'e') state.model.eventTab = b.dataset.v; else talkByUid(b.dataset.s).tab = b.dataset.v; render(); break;
+      case 'site-missing': toast('網站上還沒有這一場，網站每天早上更新'); break;
+      case 'toggle-talk': if (t && !t.deleted) openOnly(t.open ? null : t.uid); break;
+      case 'add-talk': {
+        var nt = { uid: ++uidSeq, ref: null, data: blankTalk(), open: false, deleted: false };
+        state.model.talks.push(nt); openOnly(nt.uid);
+        var first = app.querySelector('[data-s="' + nt.uid + '"][data-f="title"]'); if (first) first.focus({ preventScroll: true });
+        break;
+      }
+      // 刪除不是馬上執行：卡片標成「儲存時刪除」，按儲存才真的刪，儲存鈕上也會寫出要刪幾個
+      case 'remove-talk':
+        state.swiped = null;
+        if (!t.ref) state.model.talks = state.model.talks.filter(function (x) { return x !== t; });
+        else { t.deleted = true; t.open = false; }
+        render(); break;
+      case 'restore': t.deleted = false; render(); break;
+      case 'add-promo': state.model.event.promotions.push(''); render(); break;
+      case 'rm-promo': state.model.event.promotions.splice(i, 1); render(); break;
+      case 'add-speaker': t.data.speakers.push({ name: '', affiliation: '', url: '' }); render(); break;
+      case 'rm-speaker': t.data.speakers.splice(i, 1); t.spOpen = null; render(); break;
+      case 'up': case 'down': { var j = act === 'up' ? i - 1 : i + 1; if (j >= 0 && j < state.model.talks.length) move(i, j); break; }
+      case 'save': save(); break;
+    }
+  });
+
+  // ---------- 左滑刪除 ----------
+  var sw = null; // 正在滑的那一列：{ row, uid, x0, y0, base, dx, lock }
+  function rowOf(uid) { return app.querySelector('[data-swipe="' + uid + '"] > .block-head'); }
+  function setX(row, x, animate) {
+    row.style.transition = animate ? '' : 'none'; row.style.transform = x ? 'translateX(' + x + 'px)' : '';
+    var wrap = row.parentNode;
+    if (x) wrap.classList.add('revealing');
+    else if (animate) setTimeout(function () { if (!row.style.transform) wrap.classList.remove('revealing'); }, 220); // 等收回的動畫跑完再藏
+    else wrap.classList.remove('revealing');
+  }
+  function closeSwipe() { if (state.swiped == null) return; var r = rowOf(state.swiped); if (r) setX(r, 0, true); state.swiped = null; }
+  app.addEventListener('touchstart', function (ev) {
+    var row = ev.target.closest('.swipe-wrap > .block-head');
+    if (!row || ev.target.closest('.handle') || state.busy || ev.touches.length > 1) { sw = null; return; }
+    var uid = +row.parentNode.dataset.swipe;
+    if (state.swiped != null && state.swiped !== uid) closeSwipe();
+    sw = { row: row, uid: uid, x0: ev.touches[0].clientX, y0: ev.touches[0].clientY, base: state.swiped === uid ? -SWIPE_W : 0, dx: 0, lock: null };
+  }, { passive: true });
+  app.addEventListener('touchmove', function (ev) {
+    if (!sw) return;
+    var dx = ev.touches[0].clientX - sw.x0, dy = ev.touches[0].clientY - sw.y0;
+    if (!sw.lock) { if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return; sw.lock = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'; }
+    if (sw.lock !== 'x') return; // 上下捲動就交給瀏覽器
+    ev.preventDefault();
+    sw.dx = dx; setX(sw.row, Math.max(-SWIPE_W - 24, Math.min(0, sw.base + dx)), false);
+  }, { passive: false });
+  app.addEventListener('touchend', function () {
+    if (!sw) return;
+    var s = sw; sw = null;
+    if (s.lock !== 'x') return;
+    var open = s.base + s.dx < -SWIPE_W / 2;
+    setX(s.row, open ? -SWIPE_W : 0, true);
+    state.swiped = open ? s.uid : null;
+    // 滑完手指放開時，瀏覽器可能會在這一列送一個 click，不要把它當成「點開卡片」。
+    // 只吞這一列上、緊接著來的那一下：沒來的話也不能留著，否則會吃掉使用者下一次真的點擊
+    swallow = { uid: s.uid, until: Date.now() + 400 };
+  });
+  var swallow = null;
+
+  // 電腦版：⌘S／Ctrl+S 存檔
+  document.addEventListener('keydown', function (ev) {
+    if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 's' && state.model) {
+      ev.preventDefault(); if (!state.busy && (state.model.isNew || changes(state.model).n)) save();
+    }
+  });
+
+  // ---------- 側邊欄：跟著試算表裡選到的儲存格 ----------
+  var lastSel = '';
+  function follow(sel) {
+    if (!sel || !state.data) return;
+    // 正在審核或管理編輯者時，點試算表的格子不把人拉走
+    if (state.mode === 'review' || state.mode === 'editors') return;
+    var sig = JSON.stringify(sel);
+    if (sig === lastSel && !state.held) return;
+    lastSel = sig;
+    if (!eventByKey(sel.key)) return;
+    // 看得到的回饋：頂端跑一下進度條、內容變淡，再換成新的那一場（被沒存的修改擋住時不用）
+    if (!needsGuard() || (state.mode === 'event' && state.sel === sel.key)) {
+      state.following = true; render();
+      setTimeout(function () { state.following = false; doFollow(sel); }, 180);
+      return;
+    }
+    doFollow(sel);
+  }
+  // 點到的那一欄 → 編輯器裡的哪個欄位、在哪個分頁
+  var MORE_FIELDS = {
+    t: ['affiliations', 'speaker_urls', 'slides_url', 'video', 'license', 'keywords', 'link_code'],
+    e: ['series', 'theme', 'notes_url', 'promotions', 'sponsor', 'memo'],
+  };
+  function fieldSelector(scope, field) {
+    var s = '[data-s="' + scope + '"]';
+    if (scope === 'e') {
+      if (field === 'status' || field === 'format' || field === 'series') return '[data-chip="' + field + '"]' + s;
+      if (field === 'promotions') return '#promo-list textarea';
+      return '[data-f="' + field + '"]' + s;
+    }
+    if (field === 'speakers') return '[data-sp="name"]' + s;
+    if (field === 'affiliations' || field === 'speaker_urls') return '#sp-list-' + scope + ' .sprow';
+    if (field === 'license') return '[data-chip="license"]' + s;
+    if (field === 'link_code') return '#b-' + scope + ' .link-url, #b-' + scope + ' [data-act=link-create]';
+    return '[data-f="' + field + '"]' + s;
+  }
+  // 把那個欄位標出來：只亮輸入的地方（輸入框、那排選項、講者那幾列），不框整個欄位。
+  // 亮一下，之後保持強調色外框，直到點了別格
+  function markGlow(scroll) {
+    app.querySelectorAll('.glow').forEach(function (el) { el.classList.remove('glow', 'pulse'); });
+    var g = state.glow; if (!g) return;
+    var targets = [];
+    app.querySelectorAll(fieldSelector(g.scope, g.field)).forEach(function (el) {
+      var t = el.matches('[data-chip]') ? el.closest('.chips-wrap') : el; // 選項：亮整排，不是單一顆
+      if (t && targets.indexOf(t) < 0) targets.push(t);
+    });
+    if (!targets.length) return;
+    targets.forEach(function (t) { t.classList.add('glow'); if (scroll) t.classList.add('pulse'); }); // 只有換到新欄位那一下才閃
+    if (scroll) {
+      var body = app.querySelector('[data-scroll=main]'), first = targets[0];
+      if (body) body.scrollTop += first.getBoundingClientRect().top - body.getBoundingClientRect().top - body.clientHeight / 3;
+    }
+  }
+  function focusField(sel) {
+    var m = state.model;
+    if (!m || !sel.field) { if (state.glow) { state.glow = null; markGlow(false); } return; }
+    if (sel.kind === 'talk') {
+      var t = m.talks[sel.i]; if (!t || t.deleted) return;
+      t.tab = MORE_FIELDS.t.indexOf(sel.field) >= 0 ? 'more' : 'basic';
+      state.glow = { scope: String(t.uid), field: sel.field };
+    } else {
+      m.eventTab = MORE_FIELDS.e.indexOf(sel.field) >= 0 ? 'more' : 'basic';
+      state.glow = { scope: 'e', field: sel.field };
+    }
+    render(); markGlow(true);
+  }
+  function doFollow(sel) {
+    var sameEvent = state.mode === 'event' && state.sel === sel.key;
+    if (!sameEvent) {
+      // 有沒存的修改就不切：先提醒，存完（或放棄）之後下一次輪詢就會跟上
+      if (needsGuard()) { if (!state.held) { state.held = true; render(); } return; }
+      state.held = false; openEvent(sel.key, false);
+    } else if (state.held) { state.held = false; render(); }
+    if (sel.kind === 'talk' && state.model) {
+      var t = state.model.talks[sel.i];
+      if (t && !t.open && !t.deleted) openOnly(t.uid);
+    } else if (sel.kind === 'event' && state.model && (!sameEvent || (sel.field && !state.model.eventOpen))) openOnly('e');
+    focusField(sel);
+  }
+  // 側邊欄沒辦法直接知道點了哪一格，只能一直問，每問一次就是一趟來回。
+  // 兩條輪詢錯開跑（各自回來就接著問），偵測到換格子的平均等待大約再少一半
+  function poll() {
+    if (document.visibilityState !== 'visible' || state.busy) { setTimeout(poll, 600); return; }
+    try {
+      google.script.run.withSuccessHandler(function (sel) { follow(sel); setTimeout(poll, 60); })
+        .withFailureHandler(function () { setTimeout(poll, 2000); }).api_selection();
+    } catch (e) { setTimeout(poll, 2000); }
+  }
+  if (SIDEBAR) {
+    if (EMBED === 'dialog') { var sz = 'm'; try { sz = localStorage.getItem('dialogSize') || 'm'; } catch (e) {} if (sz !== 'm') setSize(sz); else state.size = 'm'; }
+    setTimeout(poll, 200); setTimeout(poll, 500);
+  }
+
+  // ---------- 開頁 ----------
+  function start(b) {
+    if (!b || b.error) { state.errors = '讀不到試算表：' + ((b && b.error) || '沒有回應') + '\n\n如果你還沒有這份試算表的編輯權限，請先跟揪松團要。'; render(); return; }
+    state.boot = b; state.data = b.data; render(); checkSite();
+  }
+  if (window.__BOOT) start(window.__BOOT);
+  else { render(); call('api_bootstrap').then(start).catch(function (e) { start({ error: errMsg(e) }); }); } // 先畫 skeleton
+})();
+</script>
+</body>
+</html>
